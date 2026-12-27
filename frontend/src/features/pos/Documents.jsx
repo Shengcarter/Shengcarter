@@ -13,6 +13,9 @@ function useBusiness() {
   return { ...(settings.business || {}), financial: settings.financial || {} };
 }
 
+// A cancelled sale says so where a normal one says INVOICE.
+const CANCELLED = { refunded: 'REFUNDED', voided: 'VOIDED' };
+
 const row = { display: 'flex', justifyContent: 'space-between', gap: 8 };
 
 export function ThermalReceipt({ sale }) {
@@ -63,7 +66,7 @@ export function ThermalReceipt({ sale }) {
       ) : null}
       {sale.balanceDue > 0 ? <div style={{ ...row, fontWeight: 700 }}><span>Balance due</span><span>{formatMoney(sale.balanceDue)}</span></div> : null}
       {sale.loyaltyPointsEarned ? <div style={row}><span>Points earned</span><span>{sale.loyaltyPointsEarned}</span></div> : null}
-      {sale.status === 'refunded' ? <div style={{ textAlign: 'center', fontWeight: 700, marginTop: 6 }}>*** REFUNDED ***</div> : null}
+      {CANCELLED[sale.status] ? <div style={{ textAlign: 'center', fontWeight: 700, marginTop: 6 }}>*** {CANCELLED[sale.status]} ***</div> : null}
       <div style={dashed} />
       {b.financial.receipt_footer ? <div style={{ textAlign: 'center' }}>{b.financial.receipt_footer}</div> : null}
       <div style={{ textAlign: 'center', fontSize: 8, marginTop: 6, color: '#444' }}>Powered by {SYSTEM_NAME}</div>
@@ -89,7 +92,7 @@ export function A4Invoice({ sale }) {
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div style={{ fontSize: 26, fontWeight: 700 }}>{sale.status === 'refunded' ? 'REFUNDED' : 'INVOICE'}</div>
+          <div style={{ fontSize: 26, fontWeight: 700 }}>{CANCELLED[sale.status] || 'INVOICE'}</div>
           <div style={{ fontSize: 11, color: '#555' }}>Invoice no. {sale.invoiceNumber}</div>
           <div style={{ fontSize: 11, color: '#555' }}>Receipt no. {sale.receiptNumber}</div>
           <div style={{ fontSize: 11, color: '#555' }}>{formatDateTime(sale.soldAt)}</div>

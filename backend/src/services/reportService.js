@@ -121,14 +121,22 @@ const change = (current, previous) => (Number(previous) ? Math.round(((Number(cu
 
 // ---- Shared queries -----------------------------------------------------------------------------
 
+/**
+ * Totals of completed sales. A refunded sale adds only the products used on
+ * its services to the cost of goods: unlike products sold, they do not go
+ * back into stock.
+ */
 async function salesTotals(branchId, start, end) {
   const row = await db.queryOne(
     `SELECT COUNT(*) AS count, COALESCE(SUM(total), 0) AS gross, COALESCE(SUM(tax_amount), 0) AS tax,
-            COALESCE(SUM(discount_amount + loyalty_discount), 0) AS discounts, COALESCE(SUM(cost_of_goods), 0) AS cogs,
+            COALESCE(SUM(discount_amount + loyalty_discount), 0) AS discounts,
+            COALESCE(SUM(cost_of_goods), 0) + (
+              SELECT COALESCE(SUM(f.purchase_cost), 0) FROM sale_item_finance f JOIN sales r ON r.id = f.sale_id
+              WHERE r.branch_id = ? AND r.status = 'refunded' AND r.sold_at >= ? AND r.sold_at < ?) AS cogs,
             COALESCE(SUM(balance_due), 0) AS outstanding, COUNT(DISTINCT customer_id) AS customers,
             COALESCE(SUM(customer_id IS NULL), 0) AS walk_ins
      FROM sales WHERE branch_id = ? AND status = 'completed' AND sold_at >= ? AND sold_at < ?`,
-    [branchId, start, end],
+    [branchId, start, end, branchId, start, end],
   );
   const gross = money(row.gross);
   const tax = money(row.tax);
@@ -175,7 +183,9 @@ async function runningCostTotal(branchId, from, to) {
 
 /**
  * Staff pay earned in a date range, whenever it is paid out: commission
- * earned (refunded sales excluded) plus payout bonuses minus deductions,
+ * earned (refunded sales excluded, unless their commission was already paid
+ * out: that money is gone until a deduction on a later payout takes it back)
+ * plus payout bonuses minus deductions,
  * spread over the days of each payout's period (older records may also carry
  * a base salary). Only days up to today count.
  */
@@ -192,7 +202,10 @@ async function commissionEarned(branchId, from, to) {
       [branchId, through, from],
     ),
     db.queryOne(
-      "SELECT COALESCE(SUM(amount), 0) AS total FROM commissions WHERE branch_id = ? AND status <> 'reversed' AND earned_at >= ? AND earned_at < ?",
+      `SELECT COALESCE(SUM(c.amount), 0) AS total FROM commissions c
+       JOIN sales s ON s.id = c.sale_id LEFT JOIN salary_records r ON r.id = c.salary_record_id
+       WHERE c.branch_id = ? AND c.earned_at >= ? AND c.earned_at < ?
+         AND (c.status <> 'reversed' OR (s.status = 'refunded' AND (r.status = 'paid' OR s.is_imported = 1)))`,
       [branchId, range.start, range.end],
     ),
   ]);
@@ -768,8 +781,9 @@ async function profit(params, ctx) {
     [branchId, period.from, period.to],
   );
   const salesSeries = await db.query(
-    `SELECT ${bucketSql('sold_at', period.groupBy)} AS bucket, SUM(total - tax_amount) AS net, SUM(cost_of_goods) AS cogs
-     FROM sales WHERE branch_id = ? AND status = 'completed' AND sold_at >= ? AND sold_at < ? GROUP BY bucket`,
+    `SELECT ${bucketSql('sold_at', period.groupBy)} AS bucket, SUM(IF(status = 'completed', total - tax_amount, 0)) AS net,
+            SUM(IF(status = 'completed', cost_of_goods, (SELECT COALESCE(SUM(f.purchase_cost), 0) FROM sale_item_finance f WHERE f.sale_id = sales.id))) AS cogs
+     FROM sales WHERE branch_id = ? AND status IN ('completed', 'refunded') AND sold_at >= ? AND sold_at < ? GROUP BY bucket`,
     [branchId, period.start, period.end],
   );
   const expenseSeries = await db.query(

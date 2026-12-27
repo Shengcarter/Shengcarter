@@ -62,7 +62,6 @@ const SETTINGS = {
   'financial.operations_percentage': { schema: z.number().min(0).max(100), public: true },
   'financial.staff_pool_percentage': { schema: z.number().min(0).max(100), public: true },
   'financial.salon_profit_percentage': { schema: z.number().min(0).max(100), public: true },
-  'financial.staff_split_rule': { schema: z.enum(['equal']), public: true },
 
   // System
   'system.timezone': {
@@ -133,7 +132,7 @@ const SETTINGS = {
   },
   // Internet address of this system, e.g. https://salon.example.com (for WhatsApp replies).
   'integrations.public_url': { schema: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(200).transform((v) => v.replace(/\/+$/, ''))]) },
-  'integrations.ai_provider': { schema: z.enum(['rule_based', 'anthropic', 'openai']) },
+  'integrations.ai_provider': { schema: z.enum(['rule_based', 'anthropic']) },
   'integrations.ai_model': { schema: text(100) },
   'integrations.ai_api_key': { schema: text(300), secret: true, env: () => config.integrations.ai.apiKey },
 

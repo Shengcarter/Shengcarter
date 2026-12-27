@@ -234,6 +234,7 @@ const DOCUMENTS = {
       'Net profit is on a cash basis: staff commission counts as an expense when it is paid out.',
       'Profit after commission counts commission when it is earned, paid or not, so it does not jump on payday. Once all commission for the period is paid out, it equals net profit.',
       'Stock purchases become cost of goods sold when the products are sold.',
+      'When a service is refunded, the products used on it and commission already paid out for it stay a cost.',
     ],
   }),
   branches: (r) => ({

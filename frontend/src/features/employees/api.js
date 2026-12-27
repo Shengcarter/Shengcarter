@@ -8,7 +8,6 @@ export const employeeKeys = {
   performance: (id, range) => ['employees', 'detail', Number(id), 'performance', range],
   attendanceToday: ['attendance', 'today'],
   attendance: (params) => ['attendance', 'list', params],
-  myAttendance: ['attendance', 'me'],
   leave: (params) => ['leave', params],
 };
 
@@ -36,10 +35,6 @@ export function useAttendanceToday(options = {}) {
 
 export function useAttendance(params, options = {}) {
   return useQuery({ queryKey: employeeKeys.attendance(clean(params)), queryFn: () => http.get('/attendance', clean(params)).then((r) => r.data), placeholderData: (p) => p, ...options });
-}
-
-export function useMyAttendance(options = {}) {
-  return useQuery({ queryKey: employeeKeys.myAttendance, queryFn: () => http.get('/attendance/me').then((r) => r.data), ...options });
 }
 
 export function useLeave(params, options = {}) {

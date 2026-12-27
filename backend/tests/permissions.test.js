@@ -1,6 +1,7 @@
 'use strict';
 
 const { signIn, DEMO, db, uniquePhone, nextWorkingDay } = require('./helpers');
+const notificationService = require('../src/services/notificationService');
 
 describe('role permissions', () => {
   let stylist;
@@ -51,6 +52,14 @@ describe('role permissions', () => {
     expect(list.body.data.map((a) => a.id)).toContain(booked[0]);
     expect(list.body.data.map((a) => a.id)).not.toContain(booked[1]);
     expect((await stylist.get(`/appointments/${booked[1]}`)).status).toBe(404);
+    // Search shows the same ones, also when they are the second person on it.
+    const day = await nextWorkingDay(other.employee_id, 60); // other suites book the same stylist up to 40 days ahead
+    const helping = await admin.post('/appointments', { customerId: customer, employeeIds: [other.employee_id, me.employeeId], serviceIds: [other.service_id], startTime: `${day.date}T${day.start}` });
+    expect(helping.status).toBe(201);
+    const found = async (id) => (await stylist.get(`/search?q=${(await admin.get(`/appointments/${id}`)).body.data.code}`)).body.data.appointments.map((a) => a.id);
+    expect(await found(booked[0])).toEqual([booked[0]]);
+    expect(await found(helping.body.data.id)).toEqual([helping.body.data.id]);
+    expect(await found(booked[1])).toEqual([]);
   });
 
   test('receptionist runs the front desk but cannot see finances or settings', async () => {
@@ -62,6 +71,10 @@ describe('role permissions', () => {
     for (const url of ['/reports/profit', '/expenses', '/sales']) expect((await accountant.get(url)).status).toBe(200);
     for (const url of ['/users', '/settings', '/backups']) expect((await accountant.get(url)).status).toBe(403);
     expect((await accountant.post('/roles', { name: 'Hacker', permissions: [] })).status).toBe(403);
+  });
+
+  test('a notification that cannot be saved never breaks the work that triggered it', async () => {
+    await expect(notificationService.notifyByPermission({ permission: 'pos.refund', type: 'not_a_real_user', title: 'x', message: 'x'.repeat(10), category: 'no_such_category' })).resolves.toBe(0);
   });
 
   test('users cannot switch to another branch without branches.manage', async () => {

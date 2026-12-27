@@ -96,7 +96,7 @@ export function InsightsPanel({ params }) {
           <p className="mt-4 max-w-4xl text-[15px] leading-relaxed">{data.summary}</p>
           {data.ai.error ? <p className="mt-3 text-xs text-warning">{data.ai.error}</p> : null}
           {!data.ai.configured ? (
-            <p className="mt-3 text-xs text-muted">Tip: set AI_PROVIDER and AI_API_KEY on the server to add an AI-written summary. Only totals and trends are shared — never customer details.</p>
+            <p className="mt-3 text-xs text-muted">Tip: choose an AI provider in Settings → Integrations to add an AI-written summary. Only totals and trends are shared — never customer details.</p>
           ) : null}
           <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[

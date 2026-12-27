@@ -144,11 +144,8 @@ function resolveUploadedFile(publicPath) {
 
 /** Delete a previously uploaded file given its public path. */
 function removeUploadedFile(publicPath) {
-  if (!publicPath || !publicPath.startsWith('/uploads/')) return;
-  const resolved = path.resolve(config.paths.uploads, publicPath.replace(/^\/uploads\//, ''));
-  // Never delete outside the upload directory.
-  if (!resolved.startsWith(path.resolve(config.paths.uploads) + path.sep)) return;
-  fs.unlink(resolved, () => {});
+  const file = resolveUploadedFile(publicPath);
+  if (file) fs.unlink(file, () => {});
 }
 
 const XLSX_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // .xlsx is a ZIP package

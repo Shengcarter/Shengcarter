@@ -48,4 +48,7 @@ function formatDate(value) {
 
 const titleCase = (value = '') => String(value).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-module.exports = { formatMoney, formatNumber, formatDateTime, formatDate, titleCase };
+/** "Hair & Nails" → "hair-nails". */
+const slugify = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
+
+module.exports = { slugify, formatMoney, formatNumber, formatDateTime, formatDate, titleCase };

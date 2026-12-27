@@ -15,7 +15,7 @@ const whatsapp = require('./providers/whatsapp');
  * When the internet is down, messages simply stay queued and are retried.
  */
 const PROVIDERS = { email, sms, whatsapp };
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 8; // with the back-off below: about 2 hours
 
 const PLACEHOLDER = /\{\{\s*(\w+)\s*\}\}/g;
 
@@ -129,7 +129,7 @@ async function processQueue({ batchSize = 20 } = {}) {
     } catch (error) {
       const attempts = message.attempts + 1;
       const failed = attempts >= MAX_ATTEMPTS;
-      // Exponential back-off: 1, 2, 4, 8 minutes.
+      // Exponential back-off: 1, 2, 4, … 64 minutes.
       await db.query(
         `UPDATE message_logs SET status = ?, last_error = ?,
            scheduled_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE)

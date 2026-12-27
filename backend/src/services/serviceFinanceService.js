@@ -36,7 +36,6 @@ function rules() {
     operations: Number(settings.get('financial.operations_percentage') ?? 30),
     employee: Number(settings.get('financial.staff_pool_percentage') ?? 50),
     profit: Number(settings.get('financial.salon_profit_percentage') ?? 50),
-    rule: settings.get('financial.staff_split_rule') || 'equal',
   };
 }
 
@@ -447,7 +446,7 @@ function financeValues(costing) {
     product_cost_basis: costing.productCostBasis || 'recorded', amount_after_products: m(costing.afterProducts),
     operations_rate: rates.operations ?? null, operations_amount: m(costing.operations), distributable_amount: m(costing.distributable),
     staff_rate: rates.employee ?? null, staff_pool: m(costing.staffPool), profit_rate: rates.profit ?? null, salon_profit: m(costing.salonProfit),
-    staff_count: costing.staffShares.length, split_rule: costing.rule, margin_status: costing.marginStatus,
+    staff_count: costing.staffShares.length, split_rule: costing.snapshot.staffSplit, margin_status: costing.marginStatus,
     calculation_method: costing.method || 'general', rule_id: costing.ruleId || null, rule_version: costing.ruleVersion || null,
     rule_snapshot: JSON.stringify(costing.snapshot || null),
   };

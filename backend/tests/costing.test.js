@@ -127,6 +127,5 @@ describe('service costing: price − products → 30% operations → 50/50 staff
     expect(() => validateRates({ operations: -1, employee: 50, profit: 50 })).toThrow(/between 0 and 100/);
     expect(() => split(-1, 0)).toThrow(/price cannot be negative/);
     expect(() => split(100, -1)).toThrow(/cost cannot be negative/);
-    expect(() => splitService({ price: 100, productCost: 0, rates: RATES, staffCount: 1, rule: 'by_seniority' })).toThrow(/Unknown staff split rule/);
   });
 });

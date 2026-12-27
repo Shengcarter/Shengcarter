@@ -116,12 +116,19 @@ async function buildSession(userId, branchId = null) {
  * account locks for LOGIN_LOCK_MINUTES after LOGIN_MAX_ATTEMPTS.
  */
 async function registerFailure(account, ctx, what) {
-  const attempts = account.failed_login_attempts + 1;
-  const lock = attempts >= config.auth.maxLoginAttempts;
-  await db.query(
-    `UPDATE users SET failed_login_attempts = ?, locked_until = ${lock ? 'DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE)' : 'NULL'} WHERE id = ?`,
-    lock ? [0, config.auth.lockMinutes, account.id] : [attempts, account.id],
-  );
+  const lock = await db.withTransaction(async (conn) => {
+    // Attempts sent at the same moment wait here for each other, so every one counts.
+    const current = await db.queryOne('SELECT failed_login_attempts, locked_until FROM users WHERE id = ? FOR UPDATE', [account.id], conn);
+    assertNotLocked(current);
+    const attempts = current.failed_login_attempts + 1;
+    const reached = attempts >= config.auth.maxLoginAttempts;
+    await db.query(
+      `UPDATE users SET failed_login_attempts = ?, locked_until = ${reached ? 'DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE)' : 'NULL'} WHERE id = ?`,
+      reached ? [0, config.auth.lockMinutes, account.id] : [attempts, account.id],
+      conn,
+    );
+    return reached;
+  });
   await audit.record(ctx, {
     action: lock ? 'auth.account_locked' : what === 'code' ? 'auth.two_factor_failed' : 'auth.login_failed',
     entityType: 'user',

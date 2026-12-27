@@ -32,7 +32,7 @@ async function search(term, ctx) {
       `SELECT a.id, a.code, a.start_time, a.status, c.full_name AS customer, e.full_name AS employee
        FROM appointments a JOIN customers c ON c.id = a.customer_id JOIN employees e ON e.id = a.employee_id
        WHERE a.branch_id = ? AND (a.code LIKE ? OR c.full_name LIKE ? OR c.phone LIKE ?)
-         ${own ? 'AND e.user_id = ?' : ''}
+         ${own ? 'AND EXISTS (SELECT 1 FROM appointment_staff ast JOIN employees se ON se.id = ast.employee_id WHERE ast.appointment_id = a.id AND se.user_id = ?)' : ''}
        ORDER BY a.start_time DESC LIMIT ?`,
       [ctx.branchId, startsWith(q), contains(q), contains(q), ...(own ? [user.id] : []), LIMIT],
     ).then((rows) => rows.map((r) => ({

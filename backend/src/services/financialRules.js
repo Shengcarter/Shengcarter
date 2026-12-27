@@ -203,7 +203,7 @@ function calculateServiceFinancials({ price, productCost = 0, staffCount, rule: 
 
   let result;
   if (general) {
-    result = splitService({ price: servicePrice, productCost: deducted, rates: generalRates, staffCount, rule: rule.staffSplit, decimals });
+    result = splitService({ price: servicePrice, productCost: deducted, rates: generalRates, staffCount, decimals });
   } else {
     const base = servicePrice.minus(deducted);
     const parts = allocateParts(band, base, decimals);
@@ -224,7 +224,6 @@ function calculateServiceFinancials({ price, productCost = 0, staffCount, rule: 
       salonProfit: parts.profit,
       staffShares: people ? splitEvenly(parts.staff, people, decimals) : [],
       rates: null,
-      rule: rule.staffSplit,
       marginStatus: base.greaterThan(0) ? 'positive' : base.isZero() ? 'zero' : 'negative',
       needsReview: !base.greaterThan(0),
     };

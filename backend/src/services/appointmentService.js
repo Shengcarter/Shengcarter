@@ -354,7 +354,8 @@ async function changeStatus(id, { status, reason }, ctx) {
   const extraParams = { in_progress: [ctx.userId], cancelled: [reason, ctx.userId] }[status] || [];
 
   await db.withTransaction(async (conn) => {
-    await db.query(`UPDATE appointments SET status = ?, ${columns[status]} WHERE id = ?`, [status, ...extraParams, id], conn);
+    const changed = await db.query(`UPDATE appointments SET status = ?, ${columns[status]} WHERE id = ? AND status = ?`, [status, ...extraParams, id, appointment.status], conn);
+    if (!changed.affectedRows) throw ApiError.conflict('Someone else changed this appointment just now. Open it again to see its new status.');
     if (status === 'completed') {
       await db.query(
         'UPDATE customers SET last_visit_at = IF(last_visit_at IS NULL OR last_visit_at < UTC_TIMESTAMP(), UTC_TIMESTAMP(), last_visit_at) WHERE id = ?',

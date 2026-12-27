@@ -207,7 +207,6 @@ INSERT IGNORE INTO settings (setting_key, group_name, setting_value) VALUES
   ('financial.operations_percentage',   'financial', CAST('30' AS JSON)),
   ('financial.staff_pool_percentage',   'financial', CAST('50' AS JSON)),
   ('financial.salon_profit_percentage', 'financial', CAST('50' AS JSON)),
-  ('financial.staff_split_rule',        'financial', JSON_QUOTE('equal')),
   -- System
   ('system.timezone',              'system', JSON_QUOTE('Africa/Dar_es_Salaam')),
   ('system.language',              'system', JSON_QUOTE('en')),

@@ -49,6 +49,9 @@ function toBuffer(doc) {
   });
 }
 
+// A cancelled sale says so where a normal one says INVOICE.
+const CANCELLED = { refunded: 'REFUNDED', voided: 'VOIDED' };
+
 function paymentSummary(sale) {
   return sale.payments.filter((p) => p.type === 'payment').map((p) => `${titleCase(p.method)} ${formatMoney(p.amount)}`).join(', ') || '—';
 }
@@ -71,7 +74,7 @@ function invoicePdf(sale) {
   doc.text(contact, left, 86, { width: 300 });
   if (b.tin || b.vrn) doc.text([b.tin ? `TIN: ${b.tin}` : null, b.vrn ? `VRN: ${b.vrn}` : null].filter(Boolean).join('   '), left, doc.y + 2);
 
-  doc.font('Helvetica-Bold').fontSize(22).fillColor(INK).text(sale.status === 'refunded' ? 'REFUNDED' : 'INVOICE', 48, 48, { width, align: 'right' });
+  doc.font('Helvetica-Bold').fontSize(22).fillColor(INK).text(CANCELLED[sale.status] || 'INVOICE', 48, 48, { width, align: 'right' });
   doc.font('Helvetica').fontSize(9).fillColor(MUTED);
   doc.text(`Invoice no. ${sale.invoiceNumber}`, 48, 76, { width, align: 'right' });
   doc.text(`Receipt no. ${sale.receiptNumber}`, { width, align: 'right' });
@@ -147,6 +150,7 @@ function invoicePdf(sale) {
 
   doc.fillColor(MUTED).fontSize(9).text(`Payment method: ${paymentSummary(sale)}`, 48, y - 48, { width: 260 });
   if (sale.status === 'refunded') doc.fillColor('#B91C1C').text(`Refunded ${formatDateTime(sale.refundedAt)}: ${sale.refundReason || ''}`, 48, doc.y + 6, { width: 260 });
+  if (sale.status === 'voided') doc.fillColor('#B91C1C').text(`Voided ${formatDateTime(sale.voidedAt)}: ${sale.voidReason || ''}`, 48, doc.y + 6, { width: 260 });
 
   // Footer — drawn inside the bottom margin, so it never triggers a new page.
   const footerY = doc.page.height - 90;
@@ -240,10 +244,10 @@ function drawReceipt(doc, sale) {
   }
   if (sale.balanceDue > 0) row('Balance due', formatMoney(sale.balanceDue), true);
   if (sale.loyaltyPointsEarned) row('Points earned', String(sale.loyaltyPointsEarned));
-  if (sale.status === 'refunded') {
+  if (CANCELLED[sale.status]) {
     rule();
     doc.font('Helvetica-Bold');
-    center('*** REFUNDED ***');
+    center(`*** ${CANCELLED[sale.status]} ***`);
   }
   rule();
   doc.font('Helvetica').fontSize(7.5);

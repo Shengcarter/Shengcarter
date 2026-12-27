@@ -5,6 +5,7 @@ const ApiError = require('../utils/ApiError');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { getPaging, getSort, paginate } = require('../utils/pagination');
 const { contains } = require('../utils/sql');
+const { slugify } = require('../utils/format');
 const audit = require('./auditService');
 
 /** Expenses (branch-scoped) and expense categories. */
@@ -114,8 +115,6 @@ async function setAttachment(id, publicPath, ctx) {
 }
 
 // ---- Categories --------------------------------------------------------------------------
-const slugify = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
-
 // Commission payouts find their category by this code, whatever its name ('salaries' before migration 006).
 const PAYOUT_SLUGS = ['staff_commissions', 'salaries'];
 

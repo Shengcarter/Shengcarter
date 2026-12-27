@@ -163,7 +163,7 @@ All configuration lives in one `.env` file in the project root (copy [`.env.exam
 | `SMS_USERNAME`, `SMS_API_KEY` | Africa's Talking SMS | – |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio SMS/WhatsApp | – |
 | `WHATSAPP_API_KEY`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` | Meta WhatsApp Cloud API (the app secret checks incoming replies); can also be entered in *Settings → Integrations* | – |
-| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | Optional AI insight summaries (`anthropic`; model defaults to `claude-opus-5`) | – |
+| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | Optional AI insight summaries (`anthropic`; model defaults to `claude-opus-5`); can also be entered in *Settings → Integrations* | – |
 | `UPLOAD_DIR`, `BACKUP_DIR`, `MAX_UPLOAD_MB` | Storage (relative paths are inside `backend/`) | `storage/uploads`, `storage/backups`, `5` |
 | `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_MB`, `LOG_KEEP_FILES` | Logging; the file is rotated at `LOG_MAX_MB` (`app.log.1` … `app.log.5`) | `info`, `logs/app.log`, `20`, `5` |
 | `JOBS_ENABLED` | Background jobs: message queue, reminders, low-stock check, scheduled backups | `true` |
@@ -375,7 +375,7 @@ curl -s http://localhost:5000/api/reports/sales?from=2026-09-01&to=2026-09-30 -H
 | "Port 5000 is already in use" | Another program uses the port — close it or change `PORT` (and `APP_URL`, firewall rule). |
 | Blank page after an update | Rebuild the web app: `npm --prefix frontend run build`, then refresh the browser with Ctrl+F5. |
 | Times look wrong | Set the salon's time zone in *Settings → System*. The database always stores UTC. |
-| SMS/WhatsApp/email not delivered | *Notifications → Messages* shows each message and its error. Without credentials the provider is "log" (recorded, not sent); add credentials in *Settings → Integrations*. Internet is required for delivery; messages are retried automatically. |
+| SMS/WhatsApp/email not delivered | *Notifications → Messages* shows each message and its error. Without credentials the provider is "log" (recorded, not sent); add credentials in *Settings → Integrations*. Internet is required for delivery; messages are retried automatically for about 2 hours. |
 | Receipt prints with the menu or on several pages | Use the *Print receipt (80 mm)* button; in the print dialog choose the receipt printer, paper 80 mm, margins *None*, and turn off headers/footers. |
 | Tests fail with "Access denied … zola_stylish_test" | Grant the database user rights on the test database (see `database/create-database.sql`). |
 | Docker: `required variable … is missing` | Set the named variable in `.env` (e.g. `MYSQL_ROOT_PASSWORD`). |

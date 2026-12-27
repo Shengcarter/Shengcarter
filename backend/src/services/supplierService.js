@@ -254,11 +254,14 @@ async function receivePurchase(id, ctx) {
 }
 
 async function cancelPurchase(id, ctx) {
-  const purchase = await getPurchase(id, ctx);
-  if (purchase.status !== 'ordered') throw ApiError.badRequest('Only purchases that have not been received can be cancelled');
-  if (purchase.amountPaid > 0) throw ApiError.badRequest('This purchase has payments recorded against it');
-  await db.query("UPDATE purchases SET status = 'cancelled' WHERE id = ?", [id]);
-  await audit.record(ctx, { action: 'purchase.cancelled', entityType: 'purchase', entityId: id, description: `Cancelled purchase ${purchase.code}` });
+  await db.withTransaction(async (conn) => {
+    const purchase = await db.queryOne('SELECT code, status, branch_id, amount_paid FROM purchases WHERE id = ? FOR UPDATE', [id], conn);
+    if (!purchase || purchase.branch_id !== ctx.branchId) throw ApiError.notFound('Purchase not found');
+    if (purchase.status !== 'ordered') throw ApiError.badRequest('Only purchases that have not been received can be cancelled');
+    if (purchase.amount_paid > 0) throw ApiError.badRequest('This purchase has payments recorded against it');
+    await db.query("UPDATE purchases SET status = 'cancelled' WHERE id = ?", [id], conn);
+    await audit.record(ctx, { action: 'purchase.cancelled', entityType: 'purchase', entityId: id, description: `Cancelled purchase ${purchase.code}` }, conn);
+  });
   return getPurchase(id, ctx);
 }
 

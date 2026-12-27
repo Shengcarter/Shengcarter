@@ -186,6 +186,29 @@ describe('WhatsApp confirmations, replies and thank-you messages', () => {
     }
   });
 
+  test('a message is tried for about two hours before it is given up', async () => {
+    const c = await customer('Offline Customer');
+    await book(c.id);
+    const [{ id }] = await messagesFor(c.id, 'appointment_confirmation');
+    await admin.put('/settings/integrations', { whatsapp_provider: 'meta_cloud', whatsapp_phone_number_id: '123456', whatsapp_access_token: 'test-token' });
+    const fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('getaddrinfo ENOTFOUND'));
+    try {
+      let minutes = 0;
+      for (let tries = 1; ; tries += 1) {
+        await db.query('UPDATE message_logs SET scheduled_at = UTC_TIMESTAMP() WHERE id = ?', [id]);
+        await messaging.processQueue({ batchSize: 500 });
+        const row = await db.queryOne('SELECT status, attempts, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), scheduled_at) AS wait FROM message_logs WHERE id = ?', [id]);
+        expect(row.attempts).toBe(tries);
+        if (row.status === 'failed') break;
+        minutes += Math.round(row.wait / 60);
+      }
+      expect(minutes).toBe(127);
+    } finally {
+      fetchSpy.mockRestore();
+      await admin.put('/settings/integrations', { whatsapp_provider: 'log', whatsapp_access_token: null });
+    }
+  });
+
   test('the webhook refuses unsigned or wrongly signed requests', async () => {
     const server = await getApp();
     const body = metaMessage({ from: uniquePhone(), text: 'YES' });
@@ -229,6 +252,8 @@ describe('WhatsApp confirmations, replies and thank-you messages', () => {
   test('LATE 15 records the delay and alerts the front desk and the stylist', async () => {
     const c = await customer('Halima Late');
     const appt = await book(c.id);
+    // Somebody else leads it: the stylist who only helps must hear about it too.
+    await db.query('UPDATE appointments SET employee_id = (SELECT MIN(id) FROM employees WHERE id <> ?) WHERE id = ?', [employee, appt.id]);
     const before = (await db.queryOne("SELECT COALESCE(MAX(id), 0) AS id FROM notifications")).id;
     expect((await postMeta(metaMessage({ from: c.phone, text: 'Nitachelewa dakika 15' }))).status).toBe(200);
     const row = await db.queryOne('SELECT status, customer_response, customer_delay_minutes, customer_response_note FROM appointments WHERE id = ?', [appt.id]);
@@ -240,7 +265,7 @@ describe('WhatsApp confirmations, replies and thank-you messages', () => {
     expect(alerts.length).toBeGreaterThan(0);
     expect(alerts[0].message).toContain('about 15 minutes late');
     expect(alerts[0].link).toBe(`/appointments?appointment=${appt.id}`);
-    if (employeeUserId) expect(alerts.map((a) => a.user_id)).toContain(employeeUserId);
+    expect(alerts.filter((a) => a.user_id === employeeUserId)).toHaveLength(1);
     const [ack] = await messagesFor(c.id, 'reply_late');
     expect(ack.body).toContain('about 15 minutes late');
   });
@@ -369,6 +394,13 @@ describe('understanding replies', () => {
     ['Ndiyo nitakuja', 'confirmed', null],
     ['👍', 'confirmed', null],
     ["I won't be late", 'confirmed', null],
+    ['No problem, see you', 'confirmed', null],
+    ['No worries!', 'confirmed', null],
+    ['Hakuna shida', 'confirmed', null],
+    ["No problem, but I'll be 20 minutes late", 'late', 20],
+    ['No problem, please cancel it', 'cancel_request', null],
+    ['No', 'cancel_request', null],
+    ['Hapana', 'cancel_request', null],
     ['LATE 15', 'late', 15],
     ['stuck in traffic, 30 min', 'late', 30],
     ['Nitachelewa saa moja', 'late', 60],

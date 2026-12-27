@@ -17,7 +17,8 @@ const { createAnthropicProvider } = require('./insights/anthropicProvider');
  * The rule-based engine below always runs: it compares the chosen period with
  * the one before it and turns the figures into findings (trends, risks and
  * opportunities) with a suggested action. When an AI provider is configured
- * (AI_PROVIDER=anthropic + AI_API_KEY), it adds a written summary and
+ * (Settings → Integrations, or AI_PROVIDER=anthropic + AI_API_KEY in .env), it
+ * adds a written summary and
  * recommendations based on the same aggregated figures; if the provider is
  * missing, slow or fails, the rule-based summary is used instead.
  */
@@ -26,9 +27,10 @@ const AI_CACHE_MS = 3 * 60 * 60 * 1000;
 const aiCache = new Map();
 
 function aiProvider() {
-  const { provider, apiKey, model } = config.integrations.ai;
-  if (provider === 'anthropic' && apiKey) return createAnthropicProvider({ apiKey, model });
-  return null;
+  const env = config.integrations.ai;
+  const chosen = settings.get('integrations.ai_provider') === 'anthropic' || env.provider === 'anthropic';
+  const apiKey = chosen && settings.getSecret('integrations.ai_api_key'); // falls back to .env
+  return apiKey ? createAnthropicProvider({ apiKey, model: settings.get('integrations.ai_model') || env.model }) : null;
 }
 
 const money = (v) => formatMoney(v);
@@ -315,7 +317,7 @@ async function insights(params, ctx, { refresh = false } = {}) {
   const provider = aiProvider();
   if (provider && sales.summary.count > 0) {
     const facts = factsFor({ period, sales, services, customers, staff, inventory, expenses, attach, forecast, findings });
-    const key = `${ctx.branchId}|${period.from}|${period.to}|${crypto.createHash('sha1').update(JSON.stringify(facts)).digest('hex')}`;
+    const key = `${provider.model}|${ctx.branchId}|${period.from}|${period.to}|${crypto.createHash('sha1').update(JSON.stringify(facts)).digest('hex')}`;
     const cached = aiCache.get(key);
     try {
       let narrative = !refresh && cached && Date.now() - cached.at < AI_CACHE_MS ? cached.value : null;

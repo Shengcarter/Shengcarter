@@ -223,7 +223,8 @@ async function createLeave(data, ctx) {
 async function conflictingAppointments(employeeId, startDate, endDate) {
   const range = { start: DateTime.fromISO(startDate, { zone: timezone() }).toJSDate(), end: DateTime.fromISO(endDate, { zone: timezone() }).plus({ days: 1 }).toJSDate() };
   const row = await db.queryOne(
-    "SELECT COUNT(*) AS total FROM appointments WHERE employee_id = ? AND status IN ('pending','confirmed') AND start_time >= ? AND start_time < ?",
+    `SELECT COUNT(*) AS total FROM appointment_staff ast JOIN appointments a ON a.id = ast.appointment_id
+     WHERE ast.employee_id = ? AND a.status IN ('pending','confirmed') AND a.start_time >= ? AND a.start_time < ?`,
     [employeeId, range.start, range.end],
   );
   return Number(row.total);

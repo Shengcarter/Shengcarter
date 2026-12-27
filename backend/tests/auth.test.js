@@ -53,6 +53,22 @@ describe('authentication', () => {
     expect(locked.body.code).toBe('ACCOUNT_LOCKED');
   });
 
+  test('wrong passwords sent at the same moment are all counted', async () => {
+    const admin = await signIn();
+    const role = (await admin.get('/roles')).body.data.find((r) => r.slug === 'receptionist');
+    const email = `lockout.parallel.${Date.now()}@test.local`;
+    await admin.post('/users', { fullName: 'Parallel Tester', email, roleId: role.id, password: 'LockTest2026!' });
+
+    const server = await getApp();
+    const attempt = (password) => request(server).post('/api/auth/login').send({ email, password });
+    await Promise.all(Array.from({ length: 5 }, () => attempt('WrongPass2026!')));
+    expect((await attempt('LockTest2026!')).status).toBe(423);
+    // A late failure neither lifts the lock nor makes it longer.
+    const { locked_until: until } = await db.queryOne('SELECT locked_until FROM users WHERE email = ?', [email]);
+    await Promise.all(Array.from({ length: 3 }, () => attempt('WrongPass2026!')));
+    expect((await db.queryOne('SELECT locked_until FROM users WHERE email = ?', [email])).locked_until).toEqual(until);
+  });
+
   test('new accounts must change their password before using the system', async () => {
     const admin = await signIn();
     const roles = await admin.get('/roles');

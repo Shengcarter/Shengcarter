@@ -3,6 +3,12 @@
 const { DateTime } = require('luxon');
 const { signIn, db } = require('./helpers');
 const settings = require('../src/services/settingsService');
+const { createAnthropicProvider } = require('../src/services/insights/anthropicProvider');
+
+// The real one would call the Claude API.
+jest.mock('../src/services/insights/anthropicProvider', () => ({
+  createAnthropicProvider: jest.fn(({ model }) => ({ name: 'anthropic', model, narrate: async () => ({ summary: `Written by ${model}`, recommendations: [], model }) })),
+}));
 
 describe('reports', () => {
   let admin;
@@ -90,6 +96,19 @@ describe('reports', () => {
     expect(res.body.data.source).toBe('rules');
     expect(Array.isArray(res.body.data.findings)).toBe(true);
     expect(res.body.data.summary).toMatch(/salon/);
+  });
+
+  test('the AI provider, key and model saved in Settings are used', async () => {
+    const save = (values) => admin.put('/settings/integrations', values);
+    expect((await save({ ai_provider: 'openai' })).status).toBe(422); // was offered, never worked
+    expect((await save({ ai_provider: 'anthropic', ai_api_key: 'sk-test-123', ai_model: 'claude-test-model' })).status).toBe(200);
+    try {
+      expect((await admin.get('/insights')).body.data).toMatchObject({ source: 'anthropic', summary: 'Written by claude-test-model' });
+      expect(createAnthropicProvider).toHaveBeenCalledWith({ apiKey: 'sk-test-123', model: 'claude-test-model' });
+    } finally {
+      await save({ ai_provider: 'rule_based', ai_api_key: null, ai_model: '' });
+    }
+    expect((await admin.get('/insights')).body.data.ai.configured).toBe(false);
   });
 
   test('dashboard adapts to the role', async () => {

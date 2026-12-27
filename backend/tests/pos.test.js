@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { signIn, uniquePhone, db } = require('./helpers');
 
 async function pick() {
@@ -9,8 +10,19 @@ async function pick() {
      FROM services s JOIN employee_services es ON es.service_id = s.id JOIN employees e ON e.id = es.employee_id
      WHERE s.is_active = 1 AND e.status = 'active' ORDER BY s.id LIMIT 1`,
   );
-  const product = await db.queryOne("SELECT id, selling_price, purchase_price, quantity FROM products WHERE is_retail = 1 AND status = 'active' AND quantity >= 5 ORDER BY id LIMIT 1");
+  const product = await db.queryOne("SELECT id, name, selling_price, purchase_price, quantity FROM products WHERE is_retail = 1 AND status = 'active' AND quantity >= 5 ORDER BY id LIMIT 1");
   return { service, product };
+}
+
+/** The text of a PDF made by PDFKit: compressed page streams with hexadecimal strings. */
+function pdfText(buffer) {
+  const raw = buffer.toString('latin1');
+  let text = '';
+  for (const [, body] of raw.matchAll(/FlateDecode[^]*?stream\n([^]*?)\nendstream/g)) {
+    const page = zlib.inflateSync(Buffer.from(body, 'latin1')).toString('latin1');
+    for (const [, hex] of page.matchAll(/<([0-9a-f]+)>/g)) text += Buffer.from(hex, 'hex').toString('latin1');
+  }
+  return text;
 }
 
 describe('POS transactions', () => {
@@ -192,6 +204,23 @@ describe('POS transactions', () => {
       expect(doc.status).toBe(200);
       expect(doc.headers['content-type']).toMatch(/application\/pdf/);
       expect(doc.body.slice(0, 4).toString()).toBe('%PDF');
+    }
+  });
+
+  test('receipts and invoices of a cancelled sale say so', async () => {
+    const { product } = await pick();
+    for (const [action, word] of [['void', 'VOIDED'], ['refund', 'REFUNDED']]) {
+      const { id } = (await admin.post('/sales', { items: [{ type: 'product', productId: product.id, quantity: 1 }], payments: [{ method: 'cash', amount: 1000000 }] })).body.data;
+      const documents = () => Promise.all(['a4', 'thermal'].map(async (format) => pdfText((await admin.get(`/sales/${id}/document?format=${format}`)).body)));
+      for (const text of await documents()) {
+        expect(text).toContain(product.name);
+        expect(text).not.toContain(word);
+      }
+      expect((await admin.post(`/sales/${id}/${action}`, { reason: 'Entered twice' })).status).toBe(200);
+      const [invoice, receipt] = await documents();
+      expect(invoice).toContain(word);
+      expect(invoice).toContain('Entered twice');
+      expect(receipt).toContain(`*** ${word} ***`);
     }
   });
 });

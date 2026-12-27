@@ -48,8 +48,9 @@ function RefundForm({ sale, open, onClose }) {
   const submit = async () => {
     setBusy(true);
     try {
-      await salesApi.refund(sale.id, reason);
+      const res = await salesApi.refund(sale.id, reason);
       toast.success(`${sale.invoiceNumber} refunded`);
+      if (res.data.commissionNotice) toast.warning(res.data.commissionNotice, { duration: 30_000 });
       qc.invalidateQueries({ queryKey: salesKeys.all });
       qc.invalidateQueries({ queryKey: ['products'] });
       onClose();

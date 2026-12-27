@@ -8,6 +8,7 @@ const { getPaging, getSort, paginate } = require('../utils/pagination');
 const { contains } = require('../utils/sql');
 const { sha256 } = require('../utils/crypto');
 const { D, toNumber } = require('../utils/money');
+const { formatMoney } = require('../utils/format');
 const { nextSequenceValue, formatNumber } = require('../utils/sequence');
 const { DateTime } = require('luxon');
 const { localDateRange, localDateString, todayLocal, nowLocal, timezone } = require('../utils/time');
@@ -110,7 +111,7 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
     ? await serviceFinance.recipesFor(items.filter((i) => i.type === 'service' && !i.consumption).map((i) => i.serviceId), branchId, conn)
     : new Map();
   const employees = employeeIds.length
-    ? await db.query("SELECT id, full_name, branch_id, commission_rate, status FROM employees WHERE id IN (?)", [employeeIds], conn)
+    ? await db.query('SELECT id, full_name, branch_id, status FROM employees WHERE id IN (?)', [employeeIds], conn)
     : [];
 
   const errors = [];
@@ -119,7 +120,7 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
     if (staff.some((e) => !e || e.branch_id !== branchId || e.status === 'terminated')) {
       errors.push({ field: `items.${index}.employeeIds`, message: 'Staff member not found in this branch' });
     }
-    const team = staff.filter(Boolean).map((e) => ({ id: e.id, fullName: e.full_name, commissionRate: Number(e.commission_rate || 0) }));
+    const team = staff.filter(Boolean).map((e) => ({ id: e.id, fullName: e.full_name }));
     if (item.type === 'service') {
       const service = services.find((s) => s.id === item.serviceId);
       if (!service || !service.is_active) {
@@ -853,29 +854,40 @@ async function reverseSale(conn, sale, ctx, { kind, at = null }) {
  */
 async function refundSale(saleId, { reason }, ctx, options = {}) {
   const at = options.at || null; // trusted callers only (demo history)
-  await db.withTransaction(async (conn) => {
+  const paidOut = await db.withTransaction(async (conn) => {
     const sale = await db.queryOne('SELECT * FROM sales WHERE id = ? FOR UPDATE', [saleId], conn);
     if (!sale || sale.branch_id !== ctx.branchId) throw ApiError.notFound('Sale not found');
     if (sale.status === 'refunded') throw ApiError.conflict('This sale has already been refunded');
     if (sale.status === 'voided') throw ApiError.conflict('This sale was voided');
 
     await reverseSale(conn, sale, ctx, { kind: 'refund', at });
+    // Commission already paid out cannot be taken back here: somebody has to deduct it from a later payout.
+    // Read after reverseSale locked the payouts, so one paid at this moment counts too.
+    const paid = await db.query(
+      `SELECT e.full_name AS employee, SUM(c.amount) AS amount FROM commissions c
+       JOIN employees e ON e.id = c.employee_id JOIN salary_records r ON r.id = c.salary_record_id
+       WHERE c.sale_id = ? AND r.status = 'paid' GROUP BY e.id, e.full_name HAVING SUM(c.amount) > 0 FOR SHARE`,
+      [saleId],
+      conn,
+    );
     await db.query(
       "UPDATE sales SET status = 'refunded', refund_reason = ?, refunded_at = COALESCE(?, UTC_TIMESTAMP()), refunded_by = ?, balance_due = 0, updated_by = ? WHERE id = ?",
       [reason, at, ctx.userId, ctx.userId, saleId],
       conn,
     );
-    if (options.silent) return;
+    if (options.silent) return [];
     await audit.record(ctx, {
       action: 'sale.refunded', entityType: 'sale', entityId: saleId,
       description: `Refunded ${sale.invoice_number} (${sale.total}) — ${reason}`,
-      metadata: { total: sale.total, amountPaid: sale.amount_paid },
+      metadata: { total: sale.total, amountPaid: sale.amount_paid, ...(paid.length ? { commissionPaidOut: paid } : {}) },
       before: { status: sale.status },
       after: { status: 'refunded', reason },
     }, conn);
+    return paid;
   });
 
-  if (options.silent) return getById(saleId, ctx);
+  const sale = await getById(saleId, ctx);
+  if (options.silent) return sale;
   await notificationService.notifyByPermission({
     permission: 'users.manage',
     branchId: ctx.branchId,
@@ -885,7 +897,18 @@ async function refundSale(saleId, { reason }, ctx, options = {}) {
     message: `${ctx.user?.fullName || 'A user'} refunded a sale: ${reason}`,
     link: `/pos/sales/${saleId}`,
   });
-  return getById(saleId, ctx);
+  if (!paidOut.length) return sale;
+  const deduct = `Commission for ${sale.invoiceNumber} was already paid out (${paidOut.map((p) => `${p.employee} ${formatMoney(p.amount)}`).join(', ')}). Enter it as a deduction on the next payout.`;
+  await notificationService.notifyByPermission({
+    permission: 'payroll.manage',
+    branchId: ctx.branchId,
+    type: 'commission.to_deduct',
+    category: 'payment',
+    title: 'Refunded sale: commission to deduct',
+    message: deduct,
+    link: `/pos/sales/${saleId}`,
+  });
+  return hasPermission(ctx.user, 'payroll.manage') ? { ...sale, commissionNotice: deduct } : sale;
 }
 
 /** Commissions of a sale already paid out (or waiting in a payout) cannot move. */

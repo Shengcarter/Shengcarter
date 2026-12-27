@@ -69,6 +69,22 @@ describe('inventory', () => {
     await admin.post('/inventory/adjust', { productId: product.id, type: 'adjustment', quantity: 16, reason: 'Back to the count the next tests use' });
   });
 
+  test('a purchase received and cancelled at the same moment is only one of the two', async () => {
+    const supplier = await db.queryOne('SELECT id FROM suppliers WHERE is_active = 1 LIMIT 1');
+    const start = await stock(product.id);
+    let received = 0;
+    for (let i = 0; i < 4; i += 1) {
+      const { id } = (await admin.post('/purchases', { supplierId: supplier.id, purchaseDate: new Date().toISOString().slice(0, 10), items: [{ productId: product.id, quantity: 2, unitCost: 7500 }] })).body.data;
+      const [receive, cancel] = await Promise.all([admin.post(`/purchases/${id}/receive`), admin.post(`/purchases/${id}/cancel`)]);
+      expect([receive.status, cancel.status].sort()).toEqual([200, 400]);
+      expect((await db.queryOne('SELECT status FROM purchases WHERE id = ?', [id])).status).toBe(receive.status === 200 ? 'received' : 'cancelled');
+      received += receive.status === 200 ? 2 : 0;
+    }
+    expect(await stock(product.id)).toBe(start + received);
+    if (received) await admin.post('/inventory/adjust', { productId: product.id, type: 'stock_out', quantity: received, reason: 'Test' });
+    expect(await stock(product.id)).toBe(start);
+  });
+
   test('sales deduct stock and adjustments cannot make it negative', async () => {
     const sale = await admin.post('/sales', { items: [{ type: 'product', productId: product.id, quantity: 4 }], payments: [{ method: 'cash', amount: 100000 }] });
     expect(sale.status).toBe(201);

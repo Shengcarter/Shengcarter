@@ -6,6 +6,8 @@ const { signIn, getApp, db, request } = require('./helpers');
 const settings = require('../src/services/settingsService');
 const branchService = require('../src/services/branchService');
 const { REPORTS, commissionEarned, runningCostTotal } = require('../src/services/reportService');
+const salesService = require('../src/services/salesService');
+const { formatMoney } = require('../src/utils/format');
 
 /**
  * Staff are paid by commission only: payouts gather unpaid commission for a
@@ -91,10 +93,9 @@ describe('commission-only pay', () => {
   test('the payroll expense category is "Staff commissions" and employees have no salary', async () => {
     expect(commissionCategory).toBeTruthy();
     expect(await db.queryOne("SELECT id FROM expense_categories WHERE slug = 'salaries'")).toBeNull();
-    const created = await inBranch('post', '/employees', { fullName: 'No Salary Person', jobTitle: 'Stylist', commissionRate: 35, salary: 900000 });
+    const created = await inBranch('post', '/employees', { fullName: 'No Salary Person', jobTitle: 'Stylist', salary: 900000 });
     expect(created.status).toBe(201);
     expect(created.body.data.salary).toBeUndefined();
-    expect(created.body.data.commissionRate).toBe(35);
     expect(Number((await db.queryOne('SELECT salary FROM employees WHERE id = ?', [created.body.data.id])).salary)).toBe(0);
   });
 
@@ -209,6 +210,73 @@ describe('commission-only pay', () => {
     const other = (await inBranch('post', '/expenses/categories', { name: 'Test snacks' })).body.data;
     expect((await inBranch('patch', `/expenses/categories/${other.id}`, { name: 'Test drinks' })).body.data.slug).toBe('test-drinks');
     await inBranch('delete', `/expenses/categories/${other.id}`);
+  });
+
+  test('a refund after payday: the commission paid out stays a cost and has to be deducted', async () => {
+    const { from, to } = monthRange(lastMonth);
+    const profit = async () => (await REPORTS.profit.build({ from, to }, ctx())).summary;
+    const sale = await db.queryOne(
+      `SELECT s.id, s.invoice_number FROM sales s JOIN commissions c ON c.sale_id = s.id JOIN salary_records r ON r.id = c.salary_record_id
+       WHERE s.branch_id = ? AND r.status = 'paid' AND c.amount = 18000`,
+      [branchId],
+    );
+    const before = await profit();
+    const refund = await inBranch('post', `/sales/${sale.id}/refund`, { reason: 'Unhappy customer' });
+    expect(refund.status).toBe(200);
+    expect(refund.body.data.commissionNotice).toBe(`Commission for ${sale.invoice_number} was already paid out (Commission Tester ${formatMoney(18000)}). Enter it as a deduction on the next payout.`);
+    expect(await db.queryOne("SELECT message FROM notifications WHERE type = 'commission.to_deduct' AND branch_id = ? LIMIT 1", [branchId])).toEqual({ message: refund.body.data.commissionNotice });
+
+    const after = await profit();
+    expect(after.netSales).toBe(before.netSales - 45000);
+    expect(after.afterCommission.commission).toBe(before.afterCommission.commission);
+    expect(after.afterCommission.profit).toBeCloseTo(before.afterCommission.profit - 45000, 1);
+
+    // Nothing was paid out for this one: no warning, no cost left.
+    const unpaid = await db.queryOne("SELECT s.id FROM sales s JOIN commissions c ON c.sale_id = s.id WHERE s.branch_id = ? AND c.amount = 20000 AND c.status = 'earned'", [branchId]);
+    // Someone who may not see pay gets no names or amounts.
+    const other = await salesService.refundSale(unpaid.id, { reason: 'Test' }, { branchId, userId: null, user: null });
+    expect(other).not.toHaveProperty('commissionNotice');
+    expect((await commissionEarned(branchId, monthRange(twoMonthsAgo).from, monthRange(twoMonthsAgo).to)).commission).toBe(0);
+  });
+
+  test('a refund at the moment of paying: deducted in time, or the warning says so', async () => {
+    for (const [month, day] of [[7, 5], [8, 5], [9, 5], [10, 5]]) {
+      const start = DateTime.fromObject({ year: 2020, month, day }, { zone: 'utc' });
+      await soldWithCommission(otherEmployeeId, start.toJSDate(), 10000, 3000);
+      const period = { periodStart: start.startOf('month').toISODate(), periodEnd: start.endOf('month').toISODate() };
+      expect((await inBranch('post', '/payroll/payouts/generate', period)).body.data.created).toBe(1);
+      const { id, sale_id: saleId } = await db.queryOne('SELECT r.id, c.sale_id FROM salary_records r JOIN commissions c ON c.salary_record_id = r.id WHERE r.employee_id = ? AND r.period_start = ?', [otherEmployeeId, period.periodStart]);
+      const [paid, refund] = await Promise.all([
+        inBranch('post', `/payroll/payouts/${id}/pay`, { paymentMethod: 'cash', paidDate: today.toISODate() }),
+        inBranch('post', `/sales/${saleId}/refund`, { reason: 'Test' }),
+      ]);
+      expect([paid.status, refund.status]).toEqual([200, 200]);
+      const { net_pay: netPay } = await db.queryOne('SELECT net_pay FROM salary_records WHERE id = ?', [id]);
+      expect(Boolean(refund.body.data.commissionNotice)).toBe(Number(netPay) === 3000);
+    }
+  });
+
+  test('a payout paid and deleted, or paid and changed, at the same moment stays right', async () => {
+    const payout = async (month) => (await db.query(
+      `INSERT INTO salary_records (employee_id, branch_id, period_start, period_end, commission_amount, bonus, deductions, net_pay)
+       VALUES (?, ?, ?, ?, 1000, 0, 0, 1000)`,
+      [otherEmployeeId, branchId, `2020-0${month}-01`, `2020-0${month}-28`],
+    )).insertId;
+    const pay = (id) => inBranch('post', `/payroll/payouts/${id}/pay`, { paymentMethod: 'cash', paidDate: today.toISODate() });
+    const row = (id) => db.queryOne('SELECT r.status, r.net_pay, e.amount FROM salary_records r LEFT JOIN expenses e ON e.id = r.expense_id WHERE r.id = ?', [id]);
+    for (const month of [1, 2, 3]) {
+      const id = await payout(month);
+      const [paid, removed] = await Promise.all([pay(id), inBranch('delete', `/payroll/payouts/${id}`)]);
+      expect([paid.status, removed.status].filter((s) => s === 200)).toHaveLength(1);
+      expect((await row(id))?.status).toBe(paid.status === 200 ? 'paid' : undefined);
+    }
+    for (const month of [4, 5, 6]) {
+      const id = await payout(month);
+      const [paid] = await Promise.all([pay(id), inBranch('patch', `/payroll/payouts/${id}`, { bonus: 500 })]);
+      expect(paid.status).toBe(200);
+      const saved = await row(id);
+      expect(Number(saved.amount)).toBe(Number(saved.net_pay));
+    }
   });
 
   test('old salary endpoints are gone', async () => {
