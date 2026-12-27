@@ -30,7 +30,7 @@ export function useProducts(params, options = {}) {
 export const salesApi = {
   quote: (body) => http.post('/sales/quote', body).then((r) => r.data),
   create: (body) => http.post('/sales', body),
-  addPayment: (id, body) => http.post(`/sales/${id}/payments`, body),
+  addPayment: (id, body, requestId) => http.postOnce(`/sales/${id}/payments`, body, requestId),
   refund: (id, reason) => http.post(`/sales/${id}/refund`, { reason }),
   voidSale: (id, reason) => http.post(`/sales/${id}/void`, { reason }),
   changeDate: (id, body) => http.patch(`/sales/${id}/date`, body),

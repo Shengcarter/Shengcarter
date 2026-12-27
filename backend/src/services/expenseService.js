@@ -2,6 +2,7 @@
 
 const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
+const { saveOnce } = require('../utils/saveOnce');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { getPaging, getSort, paginate } = require('../utils/pagination');
 const { contains } = require('../utils/sql');
@@ -70,7 +71,7 @@ async function assertCategory(categoryId) {
 
 async function create(data, ctx) {
   await assertCategory(data.categoryId);
-  const id = await db.withTransaction(async (conn) => {
+  const id = await saveOnce(ctx, async (conn) => {
     const result = await db.query(
       `INSERT INTO expenses (branch_id, category_id, expense_date, amount, description, payment_method, reference, vendor, recorded_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

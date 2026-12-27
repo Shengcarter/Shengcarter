@@ -43,5 +43,5 @@ export const customerApi = {
   addNote: (id, note) => http.post(`/customers/${id}/notes`, { note }),
   deleteNote: (id, noteId) => http.delete(`/customers/${id}/notes/${noteId}`),
   uploadPhoto: (id, file) => http.upload(`/customers/${id}/photo`, 'photo', file),
-  adjustLoyalty: (id, body) => http.post(`/customers/${id}/loyalty/adjust`, body),
+  adjustLoyalty: (id, body, requestId) => http.postOnce(`/customers/${id}/loyalty/adjust`, body, requestId),
 };

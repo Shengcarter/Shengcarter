@@ -11,7 +11,7 @@ import { RankedBarChart } from '../../components/charts/Charts';
 import { CategoryManagerModal } from '../../components/CategoryManagerModal';
 import { http, openFile } from '../../api/client';
 import { formatDate, formatMoney, formatNumber, getFormatSettings, titleCase, todayISO } from '../../utils/format';
-import { usePermission, useDocumentTitle } from '../../hooks';
+import { usePermission, useDocumentTitle, useRequestId } from '../../hooks';
 import { PAYMENT_METHODS } from '../pos/api';
 
 const clean = (p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== '' && v !== undefined));
@@ -25,6 +25,7 @@ function ExpenseForm({ open, onClose, expense }) {
   const categories = useExpenseCategories(open);
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
+  const requestId = useRequestId(open);
   const { register, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm();
 
   useEffect(() => {
@@ -45,7 +46,7 @@ function ExpenseForm({ open, onClose, expense }) {
     const body = { ...values, categoryId: Number(values.categoryId), amount: Number(values.amount), vendor: values.vendor || null, reference: values.reference || null };
     let res;
     try {
-      res = expense ? await http.patch(`/expenses/${expense.id}`, body) : await http.post('/expenses', body);
+      res = expense ? await http.patch(`/expenses/${expense.id}`, body) : await http.postOnce('/expenses', body, requestId.current);
     } catch (e) {
       if (!applyServerErrors(e, setError)) toast.error(e.errors?.[0]?.message || e.message);
       return;

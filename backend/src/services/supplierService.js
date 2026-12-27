@@ -2,6 +2,7 @@
 
 const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
+const { saveOnce } = require('../utils/saveOnce');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { getPaging, getSort, paginate } = require('../utils/pagination');
 const { contains } = require('../utils/sql');
@@ -215,7 +216,7 @@ async function createPurchase(data, ctx, options = {}) {
   if (discount.greaterThan(subtotal)) throw ApiError.validation([{ field: 'discountAmount', message: 'Discount cannot exceed the subtotal' }]);
   const total = subtotal.minus(discount).plus(tax);
 
-  const id = await db.withTransaction(async (conn) => {
+  const id = await saveOnce(ctx, async (conn) => {
     const code = await nextCode(conn, 'purchase', 'PO-', 6);
     const result = await db.query(
       `INSERT INTO purchases (code, branch_id, supplier_id, supplier_invoice_no, purchase_date, status, subtotal, discount_amount, tax_amount, total, notes, created_by, is_demo, created_at)
@@ -283,7 +284,7 @@ async function savePayment(conn, purchaseId, data, ctx) {
 }
 
 async function recordPayment(purchaseId, data, ctx) {
-  await db.withTransaction((conn) => savePayment(conn, purchaseId, data, ctx));
+  await saveOnce(ctx, (conn) => savePayment(conn, purchaseId, data, ctx));
   return getPurchase(purchaseId, ctx);
 }
 

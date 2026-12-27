@@ -2,6 +2,7 @@
 
 const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
+const { saveOnce } = require('../utils/saveOnce');
 const { camelizeRows, camelizeRow } = require('../utils/case');
 const { D, round } = require('../utils/money');
 const settings = require('./settingsService');
@@ -119,7 +120,7 @@ async function listTransactions(customerId, filters) {
 
 /** Manual adjustment (e.g. goodwill points or correction). */
 async function adjust(customerId, { points, reason }, ctx) {
-  return db.withTransaction(async (conn) => {
+  return saveOnce(ctx, async (conn) => {
     const balance = await applyChange(conn, { customerId, points, type: 'adjust', description: reason, userId: ctx.userId, affectsLifetime: points > 0 });
     await audit.record(ctx, {
       action: 'loyalty.adjusted', entityType: 'customer', entityId: customerId,

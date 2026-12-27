@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
+const { sha256 } = require('../utils/crypto');
 const permissionService = require('../services/permissionService');
 const branchService = require('../services/branchService');
 
@@ -123,6 +124,11 @@ async function authenticate(req, _res, next) {
     ip: req.ip,
     userAgent: req.headers['user-agent'] || null,
   };
+  // Sent by the forms that must not save twice (utils/saveOnce.js).
+  const requestId = req.headers['idempotency-key'];
+  if (/^[0-9a-f]{32}$/.test(requestId)) {
+    req.ctx.request = { id: requestId, hash: sha256(JSON.stringify([req.ctx.branchId, req.originalUrl, req.body])) };
+  }
   next();
 }
 

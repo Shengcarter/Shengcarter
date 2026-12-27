@@ -9,7 +9,7 @@ import {
 } from '../../components/ui';
 import { http } from '../../api/client';
 import { formatDate, formatMoney, formatNumber, titleCase, todayISO } from '../../utils/format';
-import { usePermission, useDocumentTitle } from '../../hooks';
+import { usePermission, useDocumentTitle, useRequestId } from '../../hooks';
 import { PAYMENT_METHODS } from '../pos/api';
 import { PurchaseFormModal } from './PurchaseFormModal';
 
@@ -55,11 +55,12 @@ function PaymentModal({ purchase, onClose }) {
     if (purchase) setForm((f) => ({ ...f, amount: String(purchase.balance) }));
   }, [purchase]);
   const [busy, setBusy] = useState(false);
+  const requestId = useRequestId(purchase?.id);
   if (!purchase) return null;
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await http.post(`/purchases/${purchase.id}/payments`, { ...form, amount: Number(form.amount), reference: form.reference || null });
+      const res = await http.postOnce(`/purchases/${purchase.id}/payments`, { ...form, amount: Number(form.amount), reference: form.reference || null }, requestId.current);
       toast.success(res.message);
       qc.invalidateQueries({ queryKey: ['purchases'] });
       qc.invalidateQueries({ queryKey: ['suppliers'] });

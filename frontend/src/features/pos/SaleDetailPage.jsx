@@ -7,19 +7,21 @@ import { Badge, Button, Card, Detail, ErrorState, Input, Modal, Select, Skeleton
 import { usePrint } from '../../components/print/usePrint';
 import { downloadFile } from '../../api/client';
 import { formatDate, formatDateTime, formatMoney, titleCase } from '../../utils/format';
-import { usePermission, useDocumentTitle } from '../../hooks';
+import { usePermission, useDocumentTitle, useRequestId } from '../../hooks';
 import { ServiceCostingCard } from '../costing/ServiceCostingCard';
 import { A4Invoice, ThermalReceipt } from './Documents';
 import { PAYMENT_METHODS, salesApi, salesKeys, useSale } from './api';
 
-function PaymentForm({ sale, open, onClose }) {
+/** `sale` is as it was when the form was opened: a reload behind the form must not restart it with a new id. */
+function PaymentForm({ sale, onClose }) {
   const qc = useQueryClient();
+  const requestId = useRequestId(true);
   const [form, setForm] = useState({ method: 'cash', amount: String(sale.balanceDue), reference: '' });
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await salesApi.addPayment(sale.id, { method: form.method, amount: Number(form.amount), reference: form.reference || undefined });
+      const res = await salesApi.addPayment(sale.id, { method: form.method, amount: Number(form.amount), reference: form.reference || undefined }, requestId.current);
       toast.success(res.message);
       qc.invalidateQueries({ queryKey: salesKeys.all });
       onClose();
@@ -30,7 +32,7 @@ function PaymentForm({ sale, open, onClose }) {
     }
   };
   return (
-    <Modal open={open} onClose={onClose} size="sm" title="Record payment" description={`Balance due: ${formatMoney(sale.balanceDue)}`}
+    <Modal open onClose={onClose} size="sm" title="Record payment" description={`Balance due: ${formatMoney(sale.balanceDue)}`}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={submit} loading={busy} disabled={!Number(form.amount)}>Record payment</Button></>}>
       <div className="space-y-4">
         <Select label="Method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} options={PAYMENT_METHODS} />
@@ -136,13 +138,13 @@ export default function SaleDetailPage() {
   const sale = useSale(id);
   useDocumentTitle(sale.data?.invoiceNumber || 'Sale');
   const { print, portal } = usePrint();
-  const [paying, setPaying] = useState(false);
+  const [paying, setPaying] = useState(null);
   const [refunding, setRefunding] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [redating, setRedating] = useState(false);
 
   if (sale.isPending) return <SkeletonRows rows={8} />;
-  if (sale.isError) return <ErrorState error={sale.error} onRetry={sale.refetch} />;
+  if (sale.isError && !sale.data) return <ErrorState error={sale.error} onRetry={sale.refetch} />;
   const s = sale.data;
 
   return (
@@ -169,7 +171,7 @@ export default function SaleDetailPage() {
           <Button variant="secondary" size="sm" icon={Printer} onClick={() => print(<ThermalReceipt sale={s} />, { format: 'thermal' })}>Receipt</Button>
           <Button variant="secondary" size="sm" icon={FileText} onClick={() => print(<A4Invoice sale={s} />, { format: 'a4' })}>Invoice</Button>
           <Button variant="ghost" size="sm" icon={Download} onClick={() => downloadFile(`/sales/${s.id}/document`, { format: 'a4', download: true }, `invoice-${s.invoiceNumber}.pdf`)}>PDF</Button>
-          {s.status === 'completed' && s.balanceDue > 0 && can('pos.create') ? <Button size="sm" icon={Banknote} onClick={() => setPaying(true)}>Record payment</Button> : null}
+          {s.status === 'completed' && s.balanceDue > 0 && can('pos.create') ? <Button size="sm" icon={Banknote} onClick={() => setPaying(s)}>Record payment</Button> : null}
           {s.status === 'completed' && can('sales.edit_history') ? <Button size="sm" variant="ghost" icon={CalendarClock} onClick={() => setRedating(true)}>Change date</Button> : null}
           {s.status === 'completed' && can('pos.refund') ? <Button size="sm" variant="danger-ghost" icon={RotateCcw} onClick={() => setRefunding(true)}>Refund</Button> : null}
           {s.status === 'completed' && can('sales.void') ? <Button size="sm" variant="danger-ghost" icon={Ban} onClick={() => setVoiding(true)}>Void</Button> : null}
@@ -257,7 +259,7 @@ export default function SaleDetailPage() {
         </div>
       </div>
       <div className="mt-6"><ServiceCostingCard sale={s} /></div>
-      {can('pos.create') && s.balanceDue > 0 ? <PaymentForm key={`pay-${s.balanceDue}`} sale={s} open={paying} onClose={() => setPaying(false)} /> : null}
+      {paying ? <PaymentForm sale={paying} onClose={() => setPaying(null)} /> : null}
       <RefundForm sale={s} open={refunding} onClose={() => setRefunding(false)} />
       <VoidForm sale={s} open={voiding} onClose={() => setVoiding(false)} />
       <DateForm sale={s} open={redating} onClose={() => setRedating(false)} />

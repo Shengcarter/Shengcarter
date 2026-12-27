@@ -5,6 +5,7 @@ Every feature of the web application is backed by this API. The browser app is j
 - **Base URL:** `http://<server>:5000/api` (or `https://your-domain/api` behind Nginx)
 - **Format:** JSON in, JSON out (UTF-8). Money values are numbers in the configured currency; dates are ISO 8601 (timestamps in UTC, calendar dates as `YYYY-MM-DD`).
 - **Time zone:** date filters (`from`, `to`, `date`) are business-local dates (Settings → System → time zone, default `Africa/Dar_es_Salaam`). A naive time such as `2026-10-01T10:30` is read in the business time zone.
+- **Sending again safely:** an `Idempotency-Key` header (32 hex characters, new for each record) on `POST /sales/:id/payments`, `/purchases`, `/purchases/:id/payments`, `/expenses`, `/inventory/adjust` and `/customers/:id/loyalty/adjust` saves the record once, however often the request is sent; the first result is returned. The same key with other content gets `409`. Keys are kept for 30 days. (`POST /sales` has its own `requestId`.)
 
 ## Responses
 

@@ -10,7 +10,7 @@ import {
   Pagination, SkeletonRows, StatCard, StatusBadge, Tabs, Textarea,
 } from '../../components/ui';
 import { formatDate, formatDateTime, formatMoney, formatNumber, titleCase } from '../../utils/format';
-import { usePermission, useDocumentTitle } from '../../hooks';
+import { usePermission, useDocumentTitle, useRequestId } from '../../hooks';
 import { customerApi, customerKeys, useCustomer, useCustomerHistory, useCustomerNotes } from './api';
 import { CustomerFormModal } from './CustomerFormModal';
 
@@ -84,11 +84,12 @@ function AdjustPointsModal({ open, onClose, customer }) {
   const [points, setPoints] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const requestId = useRequestId(open);
   const qc = useQueryClient();
   const submit = async () => {
     setBusy(true);
     try {
-      await customerApi.adjustLoyalty(customer.id, { points: Number(points), reason });
+      await customerApi.adjustLoyalty(customer.id, { points: Number(points), reason }, requestId.current);
       toast.success('Loyalty points adjusted');
       qc.invalidateQueries({ queryKey: customerKeys.detail(customer.id) });
       onClose();
@@ -124,7 +125,7 @@ export default function CustomerProfilePage() {
   const photoInput = useRef(null);
 
   if (customer.isPending) return <SkeletonRows rows={8} />;
-  if (customer.isError) return <ErrorState error={customer.error} onRetry={customer.refetch} />;
+  if (customer.isError && !customer.data) return <ErrorState error={customer.error} onRetry={customer.refetch} />;
   const c = customer.data;
 
   const uploadPhoto = async (file) => {

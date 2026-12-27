@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { newRequestId } from '../utils/requestId';
 import { useAuthStore, hasPermission } from '../store/authStore';
 
 /** Debounce a changing value (used by search fields). */
@@ -9,6 +10,15 @@ export function useDebounce(value, delay = 300) {
     return () => clearTimeout(timer);
   }, [value, delay]);
   return debounced;
+}
+
+/** A ref with an id for each time a form is opened, for http.postOnce. */
+export function useRequestId(open) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (open) ref.current = newRequestId();
+  }, [open]);
+  return ref;
 }
 
 /** Returns a `can(permission)` checker bound to the signed-in user. */
