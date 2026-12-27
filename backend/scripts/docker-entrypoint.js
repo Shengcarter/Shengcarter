@@ -28,6 +28,8 @@ async function waitForDatabase(timeoutMs = 120_000) {
 (async () => {
   try {
     await waitForDatabase();
+    // A restore cut off by a stop or crash is undone before anything else touches the database.
+    await require('../src/services/backupService').recoverInterruptedRestore();
     await require('./migrate')();
     await require('./seed')();
   } catch (error) {

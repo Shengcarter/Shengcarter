@@ -17,7 +17,7 @@ const { localDateString, todayLocal } = require('../utils/time');
  * service sold (see costing.js for the calculation itself).
  *
  * When a service is billed, in the sale's database transaction:
- *   products used → costed at the salon's recorded purchase cost → taken out of stock
+ *   products used → costed at their selling price (see usageOf) → taken out of stock
  *   → price − product cost → operations % → staff pool % (shared by the staff) / salon profit %
  *   → breakdown saved (sale_item_finance) with the percentages used
  *   → staff shares and commissions saved (feeding Commission payouts).
@@ -87,12 +87,24 @@ function calculate({ price, productCost: cost, staffCount, rule, rates, serviceN
 
 // ---- Products used ----------------------------------------------------------------------------
 
-const PRODUCT_COLUMNS = 'id, name, branch_id, unit, usage_unit, usage_per_unit, purchase_price, quantity, status';
+const PRODUCT_COLUMNS = 'id, name, branch_id, unit, usage_unit, usage_per_unit, purchase_price, selling_price, quantity, status';
 
-/** How a product is used in services: its unit, how many of those one stock unit holds, and the cost of one. */
+/**
+ * How a product is used in services: its unit, how many of those one stock
+ * unit holds, what one costs the service (its selling price; the purchase
+ * price when no selling price is set, so it is never free) and what one cost
+ * the salon (purchase price, for cost of goods).
+ */
+// shortcut: with tax-inclusive prices the deduction includes the tax on the selling price; strip it here if inclusive tax is ever switched on.
 function usageOf(product) {
   const per = product.usage_per_unit ? D(product.usage_per_unit) : D(1);
-  return { unit: product.usage_unit || product.unit, per, unitCost: round(D(product.purchase_price).dividedBy(per), 4) };
+  const price = D(product.selling_price || 0).greaterThan(0) ? product.selling_price : product.purchase_price;
+  return {
+    unit: product.usage_unit || product.unit,
+    per,
+    unitCost: round(D(price).dividedBy(per), 4),
+    purchaseUnitCost: round(D(product.purchase_price).dividedBy(per), 4),
+  };
 }
 
 async function loadProducts(conn, ids, { lock = false } = {}) {
@@ -103,11 +115,14 @@ async function loadProducts(conn, ids, { lock = false } = {}) {
 }
 
 /**
- * Cost the products used on one service from the salon's recorded purchase
- * cost (never the retail price). `previous` holds the rows already saved for
- * the service when correcting it: kept products keep the cost and unit they
- * were used at, unless a corrected unit cost is given.
- * @returns {{ lines: object[], total: Decimal }}
+ * Cost the products used on one service at their selling price (see usageOf),
+ * and what they cost the salon (`purchaseCost`, for cost of goods). `previous`
+ * holds the rows already saved for the service when correcting it: kept
+ * products keep the costs and unit they were used at, unless a corrected unit
+ * cost is given. A corrected cost also changes the purchase cost when the two
+ * were the same (sales from before selling-price costing, products with no
+ * selling price), as it always did.
+ * @returns {{ lines: object[], total: Decimal, purchaseCost: Decimal }}
  */
 function priceUsage(rows, products, { branchId, decimals, field, previous = new Map() }) {
   const errors = [];
@@ -125,12 +140,16 @@ function priceUsage(rows, products, { branchId, decimals, field, previous = new 
     if (!before) stockQuantity = round(quantity.dividedBy(usage.per), 3);
     else if (quantity.equals(before.quantity)) stockQuantity = D(before.stock_quantity);
     else stockQuantity = round(D(before.stock_quantity).times(quantity).dividedBy(before.quantity), 3);
-    const unitCost = row.unitCost !== undefined && row.unitCost !== null ? round(row.unitCost, 4) : before ? D(before.unit_cost) : usage.unitCost;
-    items.push({ productId: product.id, name: product.name, unit: before ? before.unit : usage.unit, quantity, stockQuantity, unitCost });
+    const saved = before ? { unit: D(before.unit_cost), purchase: D(before.purchase_unit_cost) } : { unit: usage.unitCost, purchase: usage.purchaseUnitCost };
+    const corrected = row.unitCost !== undefined && row.unitCost !== null;
+    const unitCost = corrected ? round(row.unitCost, 4) : saved.unit;
+    const purchaseUnitCost = corrected && saved.purchase.equals(saved.unit) ? unitCost : saved.purchase;
+    const purchaseCost = round(quantity.times(purchaseUnitCost), decimals);
+    items.push({ productId: product.id, name: product.name, unit: before ? before.unit : usage.unit, quantity, stockQuantity, unitCost, purchaseUnitCost, purchaseCost });
   }
   if (errors.length) throw ApiError.validation(errors);
   try {
-    return productCost(items, decimals);
+    return { ...productCost(items, decimals), purchaseCost: items.reduce((sum, i) => sum.plus(i.purchaseCost), D(0)) };
   } catch (error) {
     if (error instanceof RangeError) throw ApiError.validation([{ field, message: error.message }]);
     throw error;
@@ -190,6 +209,7 @@ async function recipesFor(serviceIds, branchId, conn) {
       quantity: Number(r.recipe_quantity),
       unitCost: toNumber(usage.unitCost, 4),
       cost: toNumber(D(r.recipe_quantity).times(usage.unitCost), decimals),
+      purchaseCost: toNumber(D(r.recipe_quantity).times(usage.purchaseUnitCost), decimals),
       inStock: toNumber(D(r.quantity).times(usage.per), 3),
     });
   }
@@ -394,15 +414,21 @@ async function refreshPayouts(conn, payoutIds) {
   }
 }
 
+function insertUsed(conn, saleItemId, used) {
+  const decimals = MONEY_DECIMALS();
+  return db.query(
+    `INSERT INTO sale_item_products (sale_item_id, product_id, product_name, unit, quantity, stock_quantity, unit_cost, purchase_unit_cost, total_cost, purchase_cost)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [saleItemId, used.productId, used.name, used.unit, toNumber(used.quantity, 3), toNumber(used.stockQuantity, 3), toNumber(used.unitCost, 4),
+      toNumber(used.purchaseUnitCost, 4), toNumber(used.cost, decimals), toNumber(used.purchaseCost, decimals)],
+    conn,
+  );
+}
+
 /** Products used on a service line: saved, and taken out of stock. */
 async function writeUsage(conn, { saleItemId, saleId, branchId, usage, reason, userId, at }) {
   for (const used of usage.lines) {
-    await db.query(
-      `INSERT INTO sale_item_products (sale_item_id, product_id, product_name, unit, quantity, stock_quantity, unit_cost, total_cost)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [saleItemId, used.productId, used.name, used.unit, toNumber(used.quantity, 3), toNumber(used.stockQuantity, 3), toNumber(used.unitCost, 4), toNumber(used.cost, MONEY_DECIMALS())],
-      conn,
-    );
+    await insertUsed(conn, saleItemId, used);
     if (D(used.stockQuantity).greaterThan(0)) {
       await inventoryService.changeStock(conn, {
         productId: used.productId, branchId, change: -toNumber(used.stockQuantity, 3), type: 'service_use',
@@ -432,11 +458,11 @@ async function recordLine(conn, { saleItemId, saleId, branchId, line, costing, a
   await writeUsage(conn, { saleItemId, saleId, branchId, usage: line.usage, reason: `Used for ${line.description} on ${invoiceNumber}${note}`, userId, at: stockAt });
   const v = financeValues(costing);
   await db.query(
-    `INSERT INTO sale_item_finance (sale_item_id, sale_id, branch_id, service_id, service_name, performed_at, price, product_cost, consumption_cost,
+    `INSERT INTO sale_item_finance (sale_item_id, sale_id, branch_id, service_id, service_name, performed_at, price, product_cost, consumption_cost, purchase_cost,
        product_cost_basis, amount_after_products, operations_rate, operations_amount, distributable_amount, staff_rate, staff_pool, profit_rate,
        salon_profit, staff_count, split_rule, calculation_method, rule_id, rule_version, rule_snapshot, margin_status, review_status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
-    [saleItemId, saleId, branchId, line.serviceId, line.description, at, v.price, v.product_cost, v.consumption_cost,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
+    [saleItemId, saleId, branchId, line.serviceId, line.description, at, v.price, v.product_cost, v.consumption_cost, toNumber(line.usage.purchaseCost, MONEY_DECIMALS()),
       v.product_cost_basis, v.amount_after_products, v.operations_rate, v.operations_amount, v.distributable_amount, v.staff_rate, v.staff_pool, v.profit_rate,
       v.salon_profit, v.staff_count, v.split_rule, v.calculation_method, v.rule_id, v.rule_version, v.rule_snapshot, v.margin_status,
       costing.needsReview ? 'pending' : 'not_needed'],
@@ -514,7 +540,7 @@ async function snapshot(conn, saleItemId) {
   const [item, finance, products, staff] = await Promise.all([
     db.queryOne('SELECT unit_price, net_amount FROM sale_items WHERE id = ?', [saleItemId], conn),
     db.queryOne('SELECT * FROM sale_item_finance WHERE sale_item_id = ?', [saleItemId], conn),
-    db.query('SELECT product_id, product_name, unit, quantity, unit_cost, total_cost FROM sale_item_products WHERE sale_item_id = ? ORDER BY id', [saleItemId], conn),
+    db.query('SELECT product_id, product_name, unit, quantity, unit_cost, total_cost, purchase_cost FROM sale_item_products WHERE sale_item_id = ? ORDER BY id', [saleItemId], conn),
     db.query(
       `SELECT s.employee_id, e.full_name, s.commission_amount FROM sale_item_staff s JOIN employees e ON e.id = s.employee_id
        WHERE s.sale_item_id = ? ORDER BY s.sort_order`,
@@ -525,9 +551,9 @@ async function snapshot(conn, saleItemId) {
   const f = financeFromRow(finance);
   return {
     unitPrice: Number(item.unit_price),
-    price: f.price, productCost: f.productCost, operations: f.operations, staffPool: f.staffPool, salonProfit: f.salonProfit, marginStatus: f.marginStatus,
+    price: f.price, productCost: f.productCost, purchaseCost: Number(finance.purchase_cost), operations: f.operations, staffPool: f.staffPool, salonProfit: f.salonProfit, marginStatus: f.marginStatus,
     calculationMethod: f.calculationMethod, ruleVersion: f.ruleVersion,
-    products: products.map((p) => ({ productId: p.product_id, name: p.product_name, unit: p.unit, quantity: Number(p.quantity), unitCost: Number(p.unit_cost), cost: Number(p.total_cost) })),
+    products: products.map((p) => ({ productId: p.product_id, name: p.product_name, unit: p.unit, quantity: Number(p.quantity), unitCost: Number(p.unit_cost), cost: Number(p.total_cost), purchaseCost: Number(p.purchase_cost) })),
     staff: staff.map((s) => ({ id: s.employee_id, name: s.full_name, share: Number(s.commission_amount) })),
   };
 }
@@ -640,7 +666,7 @@ async function correct(saleId, saleItemId, data, ctx) {
       const changesUsage = isTarget && Boolean(data.consumption);
       let usage = priceUsage(rows, products, { branchId: sale.branch_id, decimals, field: 'consumption', previous });
       // An imported sale's product cost is an estimate from the recipe, kept until corrected.
-      if (f.product_cost_basis === 'recipe_estimate' && !changesUsage) usage = { lines: [], total: D(f.consumption_cost) };
+      if (f.product_cost_basis === 'recipe_estimate' && !changesUsage) usage = { lines: [], total: D(f.consumption_cost), purchaseCost: D(f.purchase_cost) };
 
       // Stock follows the change in products used (imported history never moved stock).
       if (changesUsage && !sale.is_imported) {
@@ -656,14 +682,7 @@ async function correct(saleId, saleItemId, data, ctx) {
         }
       }
       await db.query('DELETE FROM sale_item_products WHERE sale_item_id = ?', [id], conn);
-      for (const used of usage.lines) {
-        await db.query(
-          `INSERT INTO sale_item_products (sale_item_id, product_id, product_name, unit, quantity, stock_quantity, unit_cost, total_cost)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, used.productId, used.name, used.unit, toNumber(used.quantity, 3), toNumber(used.stockQuantity, 3), toNumber(used.unitCost, 4), toNumber(used.cost, decimals)],
-          conn,
-        );
-      }
+      for (const used of usage.lines) await insertUsed(conn, id, used);
 
       // Staff: the corrected team, or who was saved.
       const staffRows = await db.query('SELECT employee_id FROM sale_item_staff WHERE sale_item_id = ? ORDER BY sort_order', [id], conn);
@@ -696,12 +715,12 @@ async function correct(saleId, saleItemId, data, ctx) {
       const v = financeValues(costing);
       const stillFlagged = costing.needsReview;
       await db.query(
-        `UPDATE sale_item_finance SET price = ?, product_cost = ?, consumption_cost = ?, product_cost_basis = ?, amount_after_products = ?,
+        `UPDATE sale_item_finance SET price = ?, product_cost = ?, consumption_cost = ?, purchase_cost = ?, product_cost_basis = ?, amount_after_products = ?,
            operations_rate = ?, operations_amount = ?, distributable_amount = ?, staff_rate = ?, staff_pool = ?, profit_rate = ?, salon_profit = ?,
            staff_count = ?, calculation_method = ?, rule_id = ?, rule_version = ?, rule_snapshot = ?, margin_status = ?,
            review_status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ?, revision = revision + 1
          WHERE sale_item_id = ?`,
-        [v.price, v.product_cost, v.consumption_cost, v.product_cost_basis, v.amount_after_products,
+        [v.price, v.product_cost, v.consumption_cost, toNumber(usage.purchaseCost, decimals), v.product_cost_basis, v.amount_after_products,
           v.operations_rate, v.operations_amount, v.distributable_amount, v.staff_rate, v.staff_pool, v.profit_rate, v.salon_profit,
           v.staff_count, v.calculation_method, v.rule_id, v.rule_version, v.rule_snapshot, v.margin_status,
           stillFlagged ? 'pending' : 'not_needed', null, null, null, id],
@@ -709,7 +728,7 @@ async function correct(saleId, saleItemId, data, ctx) {
       );
       await db.query(
         'UPDATE sale_items SET employee_id = ?, unit_cost = ?, commission_rate = ?, commission_amount = ? WHERE id = ?',
-        [team[0].id, toNumber(usage.total.dividedBy(line.quantity), 2), effectiveRate(costing), v.staff_pool, id],
+        [team[0].id, toNumber(usage.purchaseCost.dividedBy(line.quantity), 2), effectiveRate(costing), v.staff_pool, id],
         conn,
       );
       const after = await snapshot(conn, id);
@@ -721,11 +740,11 @@ async function correct(saleId, saleItemId, data, ctx) {
     }
     await refreshPayouts(conn, touchedPayouts);
 
-    // The sale's cost of goods: retail products sold plus products used on services.
+    // The sale's cost of goods at purchase price: retail products sold plus all products used on services.
     await db.query(
       `UPDATE sales SET cost_of_goods = (
          SELECT COALESCE(SUM(CASE WHEN si.item_type = 'product' THEN si.unit_cost * si.quantity ELSE 0 END), 0)
-              + COALESCE((SELECT SUM(f.product_cost) FROM sale_item_finance f WHERE f.sale_id = ?), 0)
+              + COALESCE((SELECT SUM(f.purchase_cost) FROM sale_item_finance f WHERE f.sale_id = ?), 0)
          FROM sale_items si WHERE si.sale_id = ?)
        WHERE id = ?`,
       [saleId, saleId, saleId],

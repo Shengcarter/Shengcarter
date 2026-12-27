@@ -25,6 +25,13 @@ async function start() {
   }
 
   try {
+    if (await backupService.recoverInterruptedRestore()) logger.warn('The data from before an interrupted restore was put back.');
+  } catch (error) {
+    logger.fatal({ err: error }, 'A restore was interrupted and the data from before it could not be put back. Restore a backup with npm run restore.');
+    process.exit(1);
+  }
+
+  try {
     await settingsService.load();
   } catch (error) {
     logger.fatal({ err: error }, 'Database is not initialised. Run "npm run setup:db" in the backend folder first.');
@@ -50,6 +57,8 @@ async function start() {
       for (const address of lanAddresses()) logger.info(`  Network: http://${address}:${config.port}`);
     }
   });
+  // Node stops receiving a request after 5 minutes; a backup restored from Settings (up to 200 MB) may take longer to upload.
+  server.requestTimeout = 15 * 60_000;
 
   if (config.jobsEnabled) {
     jobs.start();

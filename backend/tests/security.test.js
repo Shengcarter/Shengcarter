@@ -87,8 +87,9 @@ describe('authorization and input handling', () => {
   test('a refused request is logged with who, what and the permission it needed', async () => {
     const stylist = await signIn(DEMO.stylist);
     expect((await stylist.get('/sales')).status).toBe(403);
+    // The same refusal is logged once a minute, so the row may come from another test file that ran just before.
     const log = await db.queryOne(
-      "SELECT user_id, metadata FROM activity_logs WHERE action = 'auth.permission_denied' ORDER BY id DESC LIMIT 1",
+      "SELECT user_id, metadata FROM activity_logs WHERE action = 'auth.permission_denied' AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.path')) = '/api/sales' ORDER BY id DESC LIMIT 1",
     );
     expect(log.metadata).toMatchObject({ method: 'GET', path: '/api/sales', needs: ['sales.view'] });
   });

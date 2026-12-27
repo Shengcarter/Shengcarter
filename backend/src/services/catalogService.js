@@ -81,7 +81,8 @@ async function attachEmployees(services, ctx) {
   const rules = await serviceRules.summaries(services.map((s) => s.id), ctx);
   const showCosts = serviceFinance.canSeeCosts(ctx);
   return services.map((s) => {
-    const recipe = (recipes.get(s.id) || []).map((r) => (showCosts ? r : { productId: r.productId, name: r.name, unit: r.unit, quantity: r.quantity, inStock: r.inStock }));
+    // What the products cost the salon (purchaseCost) is for cost of goods only.
+    const recipe = (recipes.get(s.id) || []).map(({ purchaseCost, ...r }) => (showCosts ? r : { productId: r.productId, name: r.name, unit: r.unit, quantity: r.quantity, inStock: r.inStock }));
     return {
       ...s,
       employees: rows.filter((r) => r.service_id === s.id).map((r) => ({ id: r.id, fullName: r.full_name, calendarColor: r.calendar_color })),

@@ -18,7 +18,7 @@ Lists add pagination (and sometimes a summary):
 { "success": true, "data": [ ], "pagination": { "page": 1, "limit": 20, "total": 128, "totalPages": 7 } }
 ```
 
-List endpoints accept `page`, `limit` (max 100), `search`, and where supported `sortBy` + `sortOrder` (`asc`/`desc`).
+List endpoints accept `page`, `limit` (max 100; `/products` up to 1000, so the till can load every product), `search`, and where supported `sortBy` + `sortOrder` (`asc`/`desc`).
 
 Errors use the same envelope with `success: false`:
 
@@ -32,6 +32,7 @@ Errors use the same envelope with `success: false`:
 | 422 | Validation failed — `errors: [{ field, message }]` |
 | 423 | Account temporarily locked after repeated failed logins |
 | 429 | Too many requests (rate limit) |
+| 503 | `RESTORE_IN_PROGRESS`: a backup is being restored; try again in a minute |
 | 500 | Unexpected error (details are logged on the server, never returned) |
 
 ## Authentication
@@ -190,7 +191,7 @@ Every service line is split by **its service's financial rule** (one engine, `se
 
   ```
   price charged (after discounts)
-  − product cost        (quantity used × the product's recorded purchase cost per unit)
+  − product cost        (quantity used × the product's selling price per unit; purchase price when it has none)
   = amount after products
   − operations          (financial.operations_percentage, default 30 %)
   = distributable amount
@@ -291,6 +292,7 @@ Adjustment types: `stock_in`, `stock_out`, `adjustment` (counted quantity), `dam
 | GET | `/settings/security-check` — the security checklist of this installation (no secret values) | `settings.manage` |
 | PUT | `/backups/settings` `{ auto_enabled, cron, retention_count }` | `backups.manage` |
 | GET | `/backups/:id/download` | `backups.manage` |
+| POST | `/backups/restore` multipart `file` (a backup from this system, up to 200 MB), `password`, optional `passphrase` (key of an encrypted backup) — checks the whole file, makes a safety backup, replaces all data, runs the migrations and ends every session; on failure the safety backup is put back (422) | Super Admin |
 | DELETE | `/backups/:id` | `backups.manage` |
 
 ## Example

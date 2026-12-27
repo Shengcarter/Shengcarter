@@ -7,7 +7,7 @@ const zlib = require('zlib');
 const config = require('../src/config');
 const db = require('../src/config/database');
 const backupService = require('../src/services/backupService');
-const { signIn, DEMO, getApp, request, uniquePhone } = require('./helpers');
+const { signIn, ADMIN, DEMO, getApp, request, uniquePhone } = require('./helpers');
 
 describe('backups', () => {
   test('an administrator can create, download and delete a backup', async () => {
@@ -116,5 +116,188 @@ describe('backups', () => {
       Object.assign(config.backup, original);
       fs.rmSync(copyDir, { recursive: true, force: true });
     }
+  });
+
+  describe('restoring an uploaded backup (Settings → Backups)', () => {
+    jest.setTimeout(180_000);
+    const incoming = path.join(config.paths.backups, 'incoming');
+    const upload = async (token, file, fields = { password: ADMIN.password }) => {
+      const req = request(await getApp()).post('/api/backups/restore').set('Authorization', `Bearer ${token}`);
+      for (const [key, value] of Object.entries(fields)) req.field(key, value);
+      return Buffer.isBuffer(file) ? req.attach('file', file, 'upload.sql.gz') : req.attach('file', file);
+    };
+    let made = 0;
+    const backupFile = async () => {
+      // Labelled, so two backups made in the same second have different names.
+      const { filename } = await backupService.createBackup({ label: `test${'abcdefghij'[made++]}` });
+      return path.join(config.paths.backups, filename);
+    };
+    const sqlOf = (file) => zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
+    const customer = (phone) => db.queryOne('SELECT id FROM customers WHERE phone = ?', [phone]);
+    const safetyCount = async () => (await db.queryOne("SELECT COUNT(*) AS n FROM backups WHERE filename LIKE '%-beforerestore.%'")).n;
+    const incomingEmpty = async () => {
+      for (let i = 0; i < 20 && fs.readdirSync(incoming).length; i += 1) await new Promise((r) => setTimeout(r, 50));
+      return fs.readdirSync(incoming).length === 0;
+    };
+
+    test('anything but a complete backup of this system or an older version is refused, and nothing changes', async () => {
+      const admin = await signIn();
+      const kept = (await admin.post('/customers', { fullName: 'Kept Through Refusals', phone: uniquePhone() })).body.data;
+      const safetyBefore = await safetyCount();
+      const full = await backupFile();
+      const sql = sqlOf(full);
+
+      const notBackup = await upload(admin.token, Buffer.from('just some text\n'));
+      expect(notBackup.status).toBe(422);
+      expect(notBackup.body.errors[0]).toMatchObject({ field: 'file', message: expect.stringMatching(/not a backup made by ZOLA STYLISH/) });
+
+      // Only plain rows and table structure: no query, function, file or other engine hidden in an allowed statement.
+      const crafted = [
+        'GRANT ALL ON *.* TO `someone`;',
+        'INSERT INTO `users` (`id`) SELECT 1 FROM mysql.user;',
+        'INSERT INTO `users` (`id`) VALUES (SLEEP(86400));',
+        "INSERT INTO `users` (`id`) VALUES (LOAD_FILE('/etc/passwd'));",
+        "CREATE TABLE `x` (`a` text) SELECT LOAD_FILE('/etc/passwd') AS a;",
+        "CREATE TABLE `x` (`a` int) ENGINE=InnoDB DATA DIRECTORY='/tmp';",
+        "CREATE TABLE `x` (`a` int) ENGINE=FEDERATED CONNECTION='mysql://u@h/db/t';",
+        "CREATE TABLE `x` (`a` int) ENGINE FEDERATED COMMENT='mysql://u@h/db/t';",
+        'CREATE TABLE `x` (LIKE `users`);',
+        // A quote inside a comment or a `name` must not hide what follows from the check.
+        "INSERT INTO `users` (`id`) VALUES (1)-- '\n,((SELECT authentication_string FROM mysql.user LIMIT 1))-- '\n;",
+        "CREATE TABLE `x` (`a` text) -- '\nSELECT LOAD_FILE(0x2f) AS a -- '\n;",
+        "CREATE TABLE `x` (`a'` text, `b` int) SELECT LOAD_FILE(0x2f) AS a, 1 AS `'`;",
+        // A quote that never closes is refused at once, however long the line.
+        `INSERT INTO \`users\` (\`id\`) VALUES ('${"\\'".repeat(200_000)};`,
+      ];
+      for (const statement of crafted) {
+        const file = zlib.gzipSync(`-- ZOLA STYLISH MANAGEMENT SYSTEM database backup\n${statement}\n-- End of backup\n`);
+        expect([statement, (await upload(admin.token, file)).body.errors?.[0]?.message]).toEqual([statement, expect.stringMatching(/a statement a backup never has/)]);
+      }
+      // A line longer than any backup has is refused, not read into memory.
+      const huge = zlib.gzipSync(Buffer.concat([Buffer.from('-- ZOLA STYLISH MANAGEMENT SYSTEM database backup\nINSERT INTO `users` (`id`) VALUES ('), Buffer.alloc(65 * 1024 * 1024, 0x31)]));
+      expect((await upload(admin.token, huge)).body.errors[0].message).toMatch(/longer than any backup has/);
+
+      const truncated = zlib.gzipSync(sql.slice(0, Math.floor(sql.length * 0.6)));
+      expect((await upload(admin.token, truncated)).body.errors[0].message).toMatch(/incomplete/);
+
+      const newer = zlib.gzipSync(sql.replace('INSERT INTO `schema_migrations` (`version`, `applied_at`) VALUES (', "INSERT INTO `schema_migrations` (`version`, `applied_at`) VALUES ('999_from_the_future','2030-01-01 00:00:00'),("));
+      expect(newer.length).not.toBe(fs.readFileSync(full).length);
+      expect((await upload(admin.token, newer)).body.errors[0].message).toMatch(/newer version of the system \(999_from_the_future\)/);
+
+      const wrongPassword = await upload(admin.token, full, { password: 'not-my-password' });
+      expect(wrongPassword.status).toBe(422);
+      expect(wrongPassword.body.errors[0].field).toBe('password');
+      const accountant = await signIn(DEMO.accountant);
+      expect((await upload(accountant.token, full, { password: DEMO.accountant.password })).status).toBe(403);
+
+      // Nothing was replaced, no safety backup was needed, uploads were not kept, refusals were logged.
+      expect(await customer(kept.phone)).toBeTruthy();
+      expect((await admin.get('/customers?limit=1')).status).toBe(200);
+      expect(await safetyCount()).toBe(safetyBefore);
+      expect(await incomingEmpty()).toBe(true);
+      expect((await db.queryOne("SELECT COUNT(*) AS n FROM activity_logs WHERE action = 'backup.restore_refused'")).n).toBeGreaterThanOrEqual(4);
+    });
+
+    test('a backup brings back the whole system: safety backup first, everyone signed out, recorded', async () => {
+      const admin = await signIn();
+      // Due when the backup was made: the system that made it has sent it since.
+      await db.query("INSERT INTO message_logs (channel, recipient, body, status, scheduled_at) VALUES ('sms', '+255700000999', 'Restore test', 'queued', UTC_TIMESTAMP() - INTERVAL 1 MINUTE)");
+      const full = await backupFile();
+      await db.query("DELETE FROM message_logs WHERE body = 'Restore test'");
+      const later = await backupFile();
+      const added = (await admin.post('/customers', { fullName: 'Added After The Backup', phone: uniquePhone() })).body.data;
+
+      const res = await upload(admin.token, full);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ safetyBackup: expect.stringMatching(/^zola-backup-\d{8}-\d{6}-beforerestore\.sql\.gz$/), unreadableTwoStep: 0 });
+      expect(await customer(added.phone)).toBeFalsy();
+      // The old session has ended; the backup's accounts sign in.
+      expect((await admin.get('/customers?limit=1')).status).toBe(401);
+      const again = await signIn();
+      const listed = (await again.get('/backups')).body.data.backups.find((b) => b.filename === res.body.data.safetyBackup);
+      expect(listed).toMatchObject({ status: 'completed', fileExists: true });
+      // A backup made after the restored one is still listed, and the old queued message is not sent again.
+      expect((await again.get('/backups')).body.data.backups.map((b) => b.filename)).toContain(path.basename(later));
+      expect(await db.queryOne("SELECT status, last_error FROM message_logs WHERE body = 'Restore test'")).toEqual({ status: 'skipped', last_error: 'Not sent: restored from a backup' });
+      const log = await db.queryOne("SELECT description FROM activity_logs WHERE action = 'backup.restored' ORDER BY id DESC LIMIT 1");
+      expect(log.description).toMatch(/uploaded by Test Administrator/);
+      expect(await incomingEmpty()).toBe(true);
+
+      // The safety backup is itself a complete backup: restoring it brings the customer back.
+      const undo = await upload(again.token, path.join(config.paths.backups, res.body.data.safetyBackup));
+      expect(undo.status).toBe(200);
+      expect(await customer(added.phone)).toBeTruthy();
+    });
+
+    test('a backup from an older version is brought up to date by the migrations', async () => {
+      const admin = await signIn();
+      // An installation from before migration 011.
+      await db.query('ALTER TABLE sale_item_products DROP COLUMN purchase_cost, DROP COLUMN purchase_unit_cost');
+      await db.query('ALTER TABLE sale_item_finance DROP COLUMN purchase_cost');
+      await db.query("DELETE FROM schema_migrations WHERE version = '011_products_used_at_selling_price'");
+      const old = await backupFile();
+      await require('../scripts/migrate')({ silent: true });
+      expect(sqlOf(old)).not.toContain('011_products_used_at_selling_price');
+
+      const res = await upload(admin.token, old);
+      expect(res.status).toBe(200);
+      expect(await db.queryOne("SELECT version FROM schema_migrations WHERE version = '011_products_used_at_selling_price'")).toBeTruthy();
+      const columns = await db.query(
+        "SELECT table_name AS t FROM information_schema.columns WHERE table_schema = DATABASE() AND column_name = 'purchase_cost' ORDER BY table_name",
+      );
+      expect(columns.map((c) => c.t)).toEqual(['sale_item_finance', 'sale_item_products']);
+      expect(await db.queryOne("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND column_name = 'purchase_unit_cost'")).toBeTruthy();
+      expect((await (await signIn()).get('/sales?limit=1')).status).toBe(200);
+    });
+
+    test('a restore that fails half-way puts the data from before back', async () => {
+      const admin = await signIn();
+      const kept = (await admin.post('/customers', { fullName: 'Kept Through A Failed Restore', phone: uniquePhone() })).body.data;
+      // Passes every check, then fails when run: its last insert names a table it never creates.
+      const broken = zlib.gzipSync([
+        '-- ZOLA STYLISH MANAGEMENT SYSTEM database backup', '',
+        'SET NAMES utf8mb4;', 'SET FOREIGN_KEY_CHECKS = 0;',
+        'DROP TABLE IF EXISTS `schema_migrations`;', 'CREATE TABLE `schema_migrations` (', '  `version` varchar(100) NOT NULL,', '  PRIMARY KEY (`version`)', ') ENGINE=InnoDB;',
+        'DROP TABLE IF EXISTS `users`;', 'CREATE TABLE `users` (', '  `id` int NOT NULL,', '  PRIMARY KEY (`id`)', ') ENGINE=InnoDB;',
+        "INSERT INTO `schema_migrations` (`version`) VALUES ('000_baseline');",
+        'INSERT INTO `missing_table` (`id`) VALUES (1);',
+        'SET FOREIGN_KEY_CHECKS = 1;', '-- End of backup', '',
+      ].join('\n'));
+      const res = await upload(admin.token, broken);
+      expect(res.status).toBe(422);
+      expect(res.body.message).toMatch(/the data from before it was put back/);
+      expect(await customer(kept.phone)).toBeTruthy();
+      // Nothing else changed either: the same session still works.
+      expect((await admin.get('/customers?limit=1')).status).toBe(200);
+      expect(backupService.isRestoring()).toBe(false);
+    });
+
+    test('a backup without an active Super Admin is put back: nobody could manage the system', async () => {
+      const admin = await signIn();
+      const superAdmins = "UPDATE users u JOIN roles r ON r.id = u.role_id SET u.is_active = ? WHERE r.slug = 'super_admin'";
+      await db.query(superAdmins, [0]);
+      let file;
+      try {
+        file = await backupFile();
+      } finally {
+        await db.query(superAdmins, [1]);
+      }
+      const res = await upload(admin.token, file);
+      expect(res.status).toBe(422);
+      expect(res.body.message).toMatch(/no active Super Admin/);
+      expect((await admin.get('/customers?limit=1')).status).toBe(200);
+    });
+
+    test('a restore cut off by a stopped server is undone when it starts again', async () => {
+      const before = await backupFile();
+      const phone = uniquePhone();
+      await db.query("INSERT INTO customers (code, full_name, phone) VALUES (?, 'Half Restored', ?)", [`CUS-T${Date.now() % 1e8}`, phone]);
+      const marker = path.join(config.paths.backups, 'restore-in-progress.json');
+      fs.writeFileSync(marker, JSON.stringify({ safety: path.basename(before), file: 'cut-off.sql.gz' }));
+      expect(await backupService.recoverInterruptedRestore()).toBe(true);
+      expect(await customer(phone)).toBeFalsy();
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(await backupService.recoverInterruptedRestore()).toBe(false);
+    });
   });
 });

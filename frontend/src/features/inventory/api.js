@@ -3,8 +3,8 @@ import { http } from '../../api/client';
 
 const clean = (params) => Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null));
 
-export function useProductList(params) {
-  return useQuery({ queryKey: ['products', 'list', clean(params)], queryFn: () => http.get('/products', clean(params)), placeholderData: (p) => p });
+export function useProductList(params, options = {}) {
+  return useQuery({ queryKey: ['products', 'list', clean(params)], queryFn: () => http.get('/products', clean(params)), placeholderData: (p) => p, ...options });
 }
 
 export function useProduct(id) {

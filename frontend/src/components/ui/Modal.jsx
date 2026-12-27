@@ -181,7 +181,7 @@ export function Drawer({ open, onClose, title, children, footer, width = 'max-w-
   );
 }
 
-export function ConfirmDialog({ open, onClose, onConfirm, title, message, confirmLabel = 'Confirm', danger = false, loading = false, children }) {
+export function ConfirmDialog({ open, onClose, onConfirm, title, message, confirmLabel = 'Confirm', danger = false, loading = false, confirmDisabled = false, children }) {
   return (
     <Modal
       open={open}
@@ -192,7 +192,7 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, message, confir
           <Button variant="secondary" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={loading} data-autofocus>
+          <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={loading} disabled={confirmDisabled} data-autofocus>
             {confirmLabel}
           </Button>
         </>

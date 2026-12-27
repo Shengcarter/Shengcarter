@@ -14,6 +14,7 @@ const routes = require('./routes');
 const { apiLimiter } = require('./middleware/rateLimiters');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 const { PRIVATE_FOLDERS } = require('./middleware/upload');
+const { restoreGate } = require('./services/backupService');
 
 /**
  * Express application for ZOLA STYLISH MANAGEMENT SYSTEM.
@@ -129,6 +130,8 @@ function createApp() {
     res.setHeader('Pragma', 'no-cache');
     next();
   });
+  // While a backup is being restored the whole database is replaced: nothing else may use it.
+  app.use('/api', restoreGate);
   app.use('/api', apiLimiter, routes);
   app.use('/api', notFound);
 

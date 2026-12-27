@@ -4,6 +4,7 @@ const {
   z, id, optionalId, nullableId, money, positiveMoney, percent, isoDate, optionalDate, requiredText, optionalText,
   optionalEmail, optionalPhone, paymentMethod, listQuery, dateRangeQuery, booleanish, emptyToUndefined,
 } = require('./common');
+const { PRODUCT_LIST_MAX } = require('../utils/pagination');
 
 // ---- Products & inventory ------------------------------------------------------------
 // Stock is counted to 3 decimal places (2.5 packs, 0.2 of a bottle).
@@ -48,6 +49,8 @@ const productUpdate = productBody
   .refine(usageBothOrNeither, usageMessage);
 
 const productList = listQuery.extend({
+  // shortcut: the till lists up to 1,000 products at once; past that, page or search on the server.
+  limit: z.coerce.number().int().min(1).max(PRODUCT_LIST_MAX).optional(),
   categoryId: optionalId,
   supplierId: optionalId,
   status: z.enum(['active', 'inactive', 'discontinued']).optional(),

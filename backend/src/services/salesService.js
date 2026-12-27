@@ -149,8 +149,8 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
           errors.push({ field: `items.${index}.price`, message: `${service.name} has no financial rule for ${unitPrice.toLocaleString('en')}. Configured prices: ${rule.config.bands.map(bandName).join(', ')}.` });
         }
       }
-      // Products actually used, costed at the salon's recorded purchase cost.
-      let usage = { lines: [], total: D(0) };
+      // Products actually used, at their selling price (see serviceFinance.usageOf).
+      let usage = { lines: [], total: D(0), purchaseCost: D(0) };
       if (item.consumption) {
         usage = serviceFinance.priceUsage(item.consumption, productMap, { branchId, decimals, field: `items.${index}.consumption` });
       } else if (recipes.get(service.id)?.length) {
@@ -200,7 +200,8 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
 async function insertLine(conn, { saleId, line, branchId, at, stockAt = at, decimals, invoiceNumber = null, userId = null, note = '', commissionStatus = 'earned' }) {
   const costing = line.costing || null;
   const revenueShares = splitEvenly(line.netAmount, Math.max(1, line.staff.length), decimals);
-  const unitCost = costing ? toNumber(line.usage.total.dividedBy(line.quantity)) : line.unitCost;
+  // Cost of goods per unit: what the products used cost the salon (purchase price).
+  const unitCost = costing ? toNumber(line.usage.purchaseCost.dividedBy(line.quantity)) : line.unitCost;
   const itemResult = await db.query(
     `INSERT INTO sale_items (sale_id, item_type, service_id, product_id, employee_id, description, quantity, unit_price, unit_cost,
                              line_total, net_amount, commission_rate, commission_amount)
@@ -304,8 +305,8 @@ async function createSale(data, ctx, options = {}) {
 
     // Each service's money split, with its own rule.
     costServiceLines(totals.lines, { tax, decimals });
-    // Cost of goods: retail products sold plus products used on services.
-    const costOfGoods = lines.reduce((sum, l) => sum.plus(l.type === 'service' ? l.usage.total : D(l.unitCost).times(l.quantity)), D(0));
+    // Cost of goods at purchase price: retail products sold plus products used on services.
+    const costOfGoods = lines.reduce((sum, l) => sum.plus(l.type === 'service' ? l.usage.purchaseCost : D(l.unitCost).times(l.quantity)), D(0));
     const numbers = await nextDocumentNumbers(conn);
     // created_at is when the sale was entered (demo history is entered "at the time").
     const enteredAt = options.demo ? soldAt : null;
@@ -745,14 +746,16 @@ async function reverseSale(conn, sale, ctx, { kind, at = null }) {
     }
     if (kind === 'void') {
       const used = await db.query(
-        `SELECT sip.product_id, sip.stock_quantity, sip.unit_cost, sip.product_name FROM sale_item_products sip JOIN sale_items si ON si.id = sip.sale_item_id
+        `SELECT sip.product_id, sip.quantity, sip.stock_quantity, sip.purchase_unit_cost, sip.product_name FROM sale_item_products sip JOIN sale_items si ON si.id = sip.sale_item_id
          WHERE si.sale_id = ? AND sip.stock_quantity > 0 ORDER BY sip.product_id`,
         [sale.id],
         conn,
       );
+      // Valued at what it cost when used, per stock unit (purchase_unit_cost is per usage unit), like retail lines above.
       for (const u of used) {
         await inventoryService.changeStock(conn, {
-          productId: u.product_id, branchId: sale.branch_id, change: Number(u.stock_quantity), type: 'void', unitCost: u.unit_cost,
+          productId: u.product_id, branchId: sale.branch_id, change: Number(u.stock_quantity), type: 'void',
+          unitCost: toNumber(D(u.purchase_unit_cost).times(u.quantity).dividedBy(u.stock_quantity), 2),
           referenceType: 'sale', referenceId: sale.id, reason: `Products used returned — void of ${sale.invoice_number}`, userId: ctx.userId,
         });
       }

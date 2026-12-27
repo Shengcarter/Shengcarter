@@ -20,7 +20,7 @@ export function Catalog({ onAddService, onAddProduct, inCart }) {
   const debounced = useDebounce(search.trim(), 200);
   const inputRef = useRef(null);
   const servicesQuery = useServices({ status: 'active' });
-  const products = useProducts({ status: 'active', retail: true, search: debounced, limit: 100 }, { enabled: tab === 'products' || Boolean(debounced) });
+  const products = useProducts({ status: 'active', retail: true, search: debounced, limit: 1000 }, { enabled: tab === 'products' || Boolean(debounced) });
 
   const serviceList = useMemo(
     () => (servicesQuery.data || []).filter((s) => (!category || s.categoryName === category) && (!debounced || s.name.toLowerCase().includes(debounced.toLowerCase()))),
