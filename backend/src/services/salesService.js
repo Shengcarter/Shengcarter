@@ -8,6 +8,7 @@ const { getPaging, getSort, paginate } = require('../utils/pagination');
 const { contains } = require('../utils/sql');
 const { sha256 } = require('../utils/crypto');
 const { D, toNumber } = require('../utils/money');
+const { saveOnce } = require('../utils/saveOnce');
 const { formatMoney } = require('../utils/format');
 const { nextSequenceValue, formatNumber } = require('../utils/sequence');
 const { DateTime } = require('luxon');
@@ -697,7 +698,7 @@ async function listPayments(filters, ctx) {
 
 async function recordPayment(saleId, data, ctx) {
   const { decimals } = moneySettings();
-  const result = await db.withTransaction(async (conn) => {
+  const result = await saveOnce(ctx, async (conn) => {
     const sale = await db.queryOne(
       'SELECT id, invoice_number, branch_id, status, total, amount_paid, balance_due, customer_id FROM sales WHERE id = ? FOR UPDATE',
       [saleId],
@@ -740,15 +741,17 @@ async function recordPayment(saleId, data, ctx) {
     return { sale, received: toNumber(paid.amountPaid), change: toNumber(paid.change), balance: toNumber(balance) };
   });
 
-  await notificationService.notifyByPermission({
-    permission: 'reports.financial',
-    branchId: ctx.branchId,
-    type: 'payment.received',
-    category: 'payment',
-    title: 'Payment received',
-    message: `${result.received.toLocaleString('en')} received on ${result.sale.invoice_number}${result.balance > 0 ? ` (${result.balance.toLocaleString('en')} still due)` : ' — now fully paid'}.`,
-    link: `/pos/sales/${saleId}`,
-  });
+  if (!ctx.request?.repeated) {
+    await notificationService.notifyByPermission({
+      permission: 'reports.financial',
+      branchId: ctx.branchId,
+      type: 'payment.received',
+      category: 'payment',
+      title: 'Payment received',
+      message: `${result.received.toLocaleString('en')} received on ${result.sale.invoice_number}${result.balance > 0 ? ` (${result.balance.toLocaleString('en')} still due)` : ' — now fully paid'}.`,
+      link: `/pos/sales/${saleId}`,
+    });
+  }
   return { ...(await getById(saleId, ctx)), changeGiven: result.change };
 }
 

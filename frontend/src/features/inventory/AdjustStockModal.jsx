@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Modal } from '../../components/ui';
 import { cn } from '../../utils/cn';
 import { formatNumber } from '../../utils/format';
+import { useRequestId } from '../../hooks';
 import { inventoryApi } from './api';
 
 const TYPES = [
@@ -21,6 +22,7 @@ export function AdjustStockModal({ product, onClose }) {
   const [unitCost, setUnitCost] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const requestId = useRequestId(product?.id);
 
   useEffect(() => {
     if (product) {
@@ -40,7 +42,7 @@ export function AdjustStockModal({ product, onClose }) {
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await inventoryApi.adjust({ productId: product.id, type, quantity: qty, unitCost: type === 'stock_in' && unitCost ? Number(unitCost) : undefined, reason });
+      const res = await inventoryApi.adjust({ productId: product.id, type, quantity: qty, unitCost: type === 'stock_in' && unitCost ? Number(unitCost) : undefined, reason }, requestId.current);
       toast.success(res.message);
       qc.invalidateQueries({ queryKey: ['products'] });
       qc.invalidateQueries({ queryKey: ['inventory'] });

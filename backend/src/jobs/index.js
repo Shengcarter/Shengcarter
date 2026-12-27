@@ -6,6 +6,7 @@ const messaging = require('../services/messaging');
 const appointmentService = require('../services/appointmentService');
 const notificationService = require('../services/notificationService');
 const inventoryService = require('../services/inventoryService');
+const saveOnce = require('../utils/saveOnce');
 
 /**
  * Background jobs. Each job guards against overlapping runs and logs failures
@@ -36,6 +37,7 @@ const JOBS = [
   { name: 'message-queue', schedule: '*/30 * * * * *', run: () => messaging.processQueue() },
   { name: 'appointment-reminders', schedule: '*/5 * * * *', run: () => appointmentService.sendDueReminders() },
   { name: 'notification-cleanup', schedule: '30 3 * * *', run: () => notificationService.prune() },
+  { name: 'saved-request-cleanup', schedule: '40 3 * * *', run: () => saveOnce.prune() },
   { name: 'low-stock-check', schedule: '0 7 * * *', run: () => inventoryService.dailyStockCheck() },
 ];
 

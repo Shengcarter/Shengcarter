@@ -2,6 +2,7 @@
 
 const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
+const { saveOnce } = require('../utils/saveOnce');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { getPaging, paginate } = require('../utils/pagination');
 const { slugify } = require('../utils/format');
@@ -193,7 +194,7 @@ const MANUAL_TYPES = {
  */
 async function adjust({ productId, type, quantity, unitCost, reason }, ctx) {
   await getProduct(productId, ctx);
-  const result = await db.withTransaction(async (conn) => {
+  const result = await saveOnce(ctx, async (conn) => {
     let change;
     if (type === 'adjustment') {
       const current = await db.queryOne('SELECT quantity FROM products WHERE id = ? FOR UPDATE', [productId], conn);

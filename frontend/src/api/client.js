@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/authStore';
+import { queryClient } from './queryClient';
 
 /**
  * Axios instance for the ZOLA STYLISH MANAGEMENT SYSTEM API.
@@ -114,6 +115,17 @@ export async function request(config) {
 export const http = {
   get: (url, params, options) => request({ method: 'get', url, params, ...options }),
   post: (url, data, options) => request({ method: 'post', url, data, ...options }),
+  /** POST for forms that must not save twice: the server saves once per id (useRequestId), however often it is sent. */
+  postOnce: async (url, data, requestId) => {
+    try {
+      return await request({ method: 'post', url, data, headers: { 'Idempotency-Key': requestId } });
+    } catch (error) {
+      if (error.code === 'NETWORK_ERROR') error.message += ' It may already be saved. Keep this form open and press the button again: it will not be saved twice.';
+      // Refused because it was saved earlier: show what was saved behind the form.
+      if (error.status === 409) queryClient.invalidateQueries();
+      throw error;
+    }
+  },
   put: (url, data, options) => request({ method: 'put', url, data, ...options }),
   patch: (url, data, options) => request({ method: 'patch', url, data, ...options }),
   delete: (url, options) => request({ method: 'delete', url, ...options }),

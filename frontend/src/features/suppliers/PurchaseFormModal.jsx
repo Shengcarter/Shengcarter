@@ -7,6 +7,7 @@ import { formatMoney, todayISO } from '../../utils/format';
 import { PAYMENT_METHODS } from '../pos/api';
 import { useProductList, useSupplierOptions } from '../inventory/api';
 import { http } from '../../api/client';
+import { useRequestId } from '../../hooks';
 
 const emptyLine = () => ({ productId: '', quantity: '1', unitCost: '' });
 
@@ -18,6 +19,7 @@ export function PurchaseFormModal({ open, onClose, supplierId, onSaved }) {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState([]);
+  const requestId = useRequestId(open);
 
   useEffect(() => {
     if (open) {
@@ -62,7 +64,7 @@ export function PurchaseFormModal({ open, onClose, supplierId, onSaved }) {
           ? { initialPayment: { amount: Number(form.payment.amount), paymentMethod: form.payment.paymentMethod, reference: form.payment.reference || null } }
           : {}),
       };
-      const res = await http.post('/purchases', body);
+      const res = await http.postOnce('/purchases', body, requestId.current);
       toast.success(res.message);
       qc.invalidateQueries({ queryKey: ['purchases'] });
       qc.invalidateQueries({ queryKey: ['suppliers'] });

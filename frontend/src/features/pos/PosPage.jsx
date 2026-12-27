@@ -17,15 +17,15 @@ import { useUsableProducts } from '../costing/api';
 import { Catalog } from './Catalog';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptModal } from './ReceiptModal';
+import { newRequestId } from '../../utils/requestId';
 import { salesApi } from './api';
 
 /**
  * Each cart has its own id, sent with the sale: the server saves one sale per
- * id, even when it is sent again. (crypto.randomUUID needs HTTPS, which a till
- * on the salon's network may not have.)
+ * id, even when it is sent again.
  */
 const emptyCart = () => ({
-  requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
+  requestId: newRequestId(),
   customer: null, appointment: null, items: [], discount: { type: 'none', value: '' }, loyaltyPoints: '', notes: '', backdate: null,
 });
 
