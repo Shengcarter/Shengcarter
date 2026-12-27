@@ -244,8 +244,9 @@ async function sales(params, ctx) {
   );
 
   const methods = await db.query(
-    `SELECT method, SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END) AS received,
-            SUM(CASE WHEN type = 'refund' THEN -amount ELSE 0 END) AS refunded, COUNT(*) AS count
+    // A void row cancels its payment (same day, negative amount), so neither counts.
+    `SELECT method, SUM(CASE WHEN type IN ('payment', 'void') THEN amount ELSE 0 END) AS received,
+            SUM(CASE WHEN type = 'refund' THEN -amount ELSE 0 END) AS refunded, SUM(CASE WHEN type = 'void' THEN -1 ELSE 1 END) AS count
      FROM payments WHERE branch_id = ? AND paid_at >= ? AND paid_at < ? GROUP BY method ORDER BY received DESC`,
     [branchId, period.start, period.end],
   );

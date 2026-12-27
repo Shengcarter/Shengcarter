@@ -48,6 +48,27 @@ describe('inventory', () => {
     expect(Number((await db.queryOne('SELECT purchase_price FROM products WHERE id = ?', [product.id])).purchase_price)).toBe(7500);
   });
 
+  test('a purchase whose first payment is refused is not saved', async () => {
+    const supplier = await db.queryOne('SELECT id FROM suppliers WHERE is_active = 1 LIMIT 1');
+    const count = async () => (await db.queryOne('SELECT COUNT(*) AS n FROM purchases')).n;
+    const before = await count();
+    const buy = (amount) => admin.post('/purchases', {
+      supplierId: supplier.id, purchaseDate: new Date().toISOString().slice(0, 10), items: [{ productId: product.id, quantity: 1, unitCost: 7500 }],
+      receiveNow: true, initialPayment: { amount, paymentMethod: 'cash' },
+    });
+    const refused = await buy(75000);
+    expect(refused.status).toBe(422);
+    expect(refused.body.errors[0].message).toMatch(/exceeds the balance/);
+    expect(await count()).toBe(before);
+    expect(await stock(product.id)).toBe(16);
+
+    const corrected = await buy(7500);
+    expect(corrected.status).toBe(201);
+    expect(corrected.body.data).toMatchObject({ status: 'received', amountPaid: 7500, paymentStatus: 'paid' });
+    expect(await stock(product.id)).toBe(17);
+    await admin.post('/inventory/adjust', { productId: product.id, type: 'adjustment', quantity: 16, reason: 'Back to the count the next tests use' });
+  });
+
   test('sales deduct stock and adjustments cannot make it negative', async () => {
     const sale = await admin.post('/sales', { items: [{ type: 'product', productId: product.id, quantity: 4 }], payments: [{ method: 'cash', amount: 100000 }] });
     expect(sale.status).toBe(201);

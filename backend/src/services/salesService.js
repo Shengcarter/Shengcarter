@@ -6,6 +6,7 @@ const ApiError = require('../utils/ApiError');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { getPaging, getSort, paginate } = require('../utils/pagination');
 const { contains } = require('../utils/sql');
+const { sha256 } = require('../utils/crypto');
 const { D, toNumber } = require('../utils/money');
 const { nextSequenceValue, formatNumber } = require('../utils/sequence');
 const { DateTime } = require('luxon');
@@ -316,15 +317,15 @@ async function createSale(data, ctx, options = {}) {
       `INSERT INTO sales (invoice_number, receipt_number, branch_id, customer_id, appointment_id, cashier_id, subtotal, discount_type, discount_value,
                           discount_amount, loyalty_points_redeemed, loyalty_discount, tax_mode, tax_rate, tax_amount, total, amount_tendered,
                           amount_paid, change_due, balance_due, cost_of_goods, status, source, is_backdated, backdate_reason, payment_status, notes,
-                          sold_at, original_sold_at, is_demo, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, UTC_TIMESTAMP()))`,
+                          sold_at, original_sold_at, request_id, request_hash, is_demo, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, UTC_TIMESTAMP()))`,
       [
         numbers.invoiceNumber, numbers.receiptNumber, ctx.branchId, customer?.id || null, appointment?.id || null, ctx.userId,
         toNumber(totals.subtotal), discount.type || 'none', Number(discount.value || 0), toNumber(totals.discountAmount),
         pointsToRedeem, toNumber(totals.loyaltyDiscount), tax.mode, tax.mode === 'none' ? 0 : tax.rate, toNumber(totals.taxAmount),
         toNumber(totals.total), toNumber(paid.tendered), toNumber(paid.amountPaid), toNumber(paid.change), toNumber(paid.balance),
         toNumber(costOfGoods), timing.source, timing.backdated ? 1 : 0, timing.reason, paid.status, data.notes || null,
-        soldAt, soldAt, options.demo ? 1 : 0, enteredAt,
+        soldAt, soldAt, data.requestId || null, options.requestHash || null, options.demo ? 1 : 0, enteredAt,
       ],
       conn,
     );
@@ -427,6 +428,33 @@ async function createSale(data, ctx, options = {}) {
     }).catch((err) => logger.error({ err }, 'Backdated sale notification failed'));
   }
   return getById(result.saleId, ctx);
+}
+
+/**
+ * createSale() for the till. When the answer to a sale is lost, the till sends
+ * it again with the same requestId: the sale already saved is returned instead
+ * of a second one. The same requestId with other content is refused.
+ */
+async function createSaleOnce(data, ctx) {
+  if (!data.requestId) return createSale(data, ctx);
+  const requestHash = sha256(JSON.stringify([ctx.branchId, data]));
+  const alreadySaved = async () => {
+    const sale = await db.queryOne('SELECT id, invoice_number, request_hash FROM sales WHERE request_id = ?', [data.requestId]);
+    if (sale && sale.request_hash !== requestHash) {
+      throw ApiError.conflict(`This sale was already saved as ${sale.invoice_number}, before your last change. Check it in Sales history, then clear the cart to start a new sale.`);
+    }
+    return sale && getById(sale.id, ctx);
+  };
+  const saved = await alreadySaved();
+  if (saved) return saved;
+  try {
+    return await createSale(data, ctx, { requestHash });
+  } catch (error) {
+    // The first try may have been saved while this one was waiting for it.
+    const savedMeanwhile = await alreadySaved();
+    if (savedMeanwhile) return savedMeanwhile;
+    throw error;
+  }
 }
 
 /**
@@ -563,7 +591,8 @@ async function getById(id, ctx) {
       .map((r) => ({ id: r.employee_id, fullName: r.full_name, revenueShare: Number(r.revenue_share), commissionAmount: Number(r.commission_amount) }));
     return { ...item, ...(finance.get(item.id) || {}), staff, employeeName: staff.length ? staff.map((m) => m.fullName).join(', ') : item.employeeName };
   });
-  const result = { ...camelizeRow(sale), items: withStaff, payments: camelizeRows(payments) };
+  const { request_id: _requestId, request_hash: _requestHash, ...row } = sale;
+  const result = { ...camelizeRow(row), items: withStaff, payments: camelizeRows(payments) };
   // Cost figures are only for people who can see financial reports.
   if (!ctx.user?.isSuperAdmin && !ctx.user?.permissions?.has('reports.financial')) {
     delete result.costOfGoods;
@@ -983,6 +1012,6 @@ async function appointmentCheckout(appointmentId, ctx) {
 }
 
 module.exports = {
-  createSale, quote, getById, list, listPayments, recordPayment, refundSale, voidSale, changeSaleDate, appointmentCheckout, nextDocumentNumbers, insertLine,
+  createSale, createSaleOnce, quote, getById, list, listPayments, recordPayment, refundSale, voidSale, changeSaleDate, appointmentCheckout, nextDocumentNumbers, insertLine,
   costServiceLines,
 };

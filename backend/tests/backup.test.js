@@ -29,6 +29,34 @@ describe('backups', () => {
     expect((await admin.get(`/backups/${backup.id}/download`)).status).toBe(404);
   });
 
+  test('a backup made while the salon is selling holds every sale with its payment', async () => {
+    const admin = await signIn();
+    const product = await db.queryOne("SELECT id, quantity FROM products WHERE is_retail = 1 AND status = 'active' ORDER BY id LIMIT 1");
+    await db.query('UPDATE products SET quantity = 100000 WHERE id = ?', [product.id]);
+    const made = [];
+    let selling = true;
+    const till = async () => {
+      while (selling) {
+        const res = await admin.post('/sales', { items: [{ type: 'product', productId: product.id, quantity: 1 }], payments: [{ method: 'cash', amount: 1000000 }] });
+        made.push(res.body.data.id);
+      }
+    };
+    const tills = [till(), till(), till()];
+    const { id } = (await admin.post('/backups', {})).body.data;
+    selling = false;
+    await Promise.all(tills);
+    await db.query('UPDATE products SET quantity = ? WHERE id = ?', [product.quantity, product.id]);
+
+    const sql = zlib.gunzipSync((await admin.download(`/backups/${id}/download`)).body).toString('utf8');
+    const lines = (table) => sql.split('\n').filter((l) => l.startsWith(`INSERT INTO \`${table}\` `)).join('\n');
+    const ids = (text, pattern) => new Set([...text.matchAll(pattern)].map((m) => Number(m[1])).filter((n) => made.includes(n)));
+    const sales = ids(lines('sales'), /\((\d+),'INV-/g); // (id, invoice number, …
+    const paid = ids(lines('payments'), /\(\d+,(\d+),/g); // (id, sale id, …
+    expect(made.length).toBeGreaterThan(sales.size); // sales went on after the backup's moment
+    expect(sales).toEqual(paid);
+    await admin.delete(`/backups/${id}`);
+  });
+
   test('backups are never publicly reachable and require backups.manage', async () => {
     const admin = await signIn();
     const { filename, id } = (await admin.post('/backups', {})).body.data;

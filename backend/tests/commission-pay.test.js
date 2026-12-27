@@ -114,7 +114,8 @@ describe('commission-only pay', () => {
 
     const again = await inBranch('post', '/payroll/payouts/generate', { periodStart: lastMonth.toISODate(), periodEnd: lastMonth.endOf('month').toISODate() });
     expect(again.body.data.created).toBe(0);
-    expect(again.body.data.skipped).toEqual(['Commission Tester']);
+    expect(again.body.data.nothingOwed).toContain('Commission Tester');
+    expect(again.body.message).toBe('0 payouts prepared; no unpaid commission in this period');
 
     const list = await inBranch('get', '/payroll/payouts');
     const [payout] = list.body.data;
@@ -181,6 +182,33 @@ describe('commission-only pay', () => {
     const dashboard = (await admin.get('/dashboard')).body.data.finance;
     expect(dashboard.profitAfterCommission).toBeCloseTo(c.profit, 1);
     expect(dashboard.wagesEarned).toBeUndefined();
+  });
+
+  test('commission recorded after a payout goes into another payout for the same period, and only once', async () => {
+    const period = { periodStart: lastMonth.toISODate(), periodEnd: lastMonth.endOf('month').toISODate() };
+    await soldWithCommission(employeeId, lastMonth.plus({ days: 10 }).set({ hour: 12 }).toUTC().toJSDate(), 17500, 7000);
+    const both = await Promise.all([1, 2].map(() => inBranch('post', '/payroll/payouts/generate', period)));
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(both[0].body.data.created + both[1].body.data.created).toBe(1);
+    const payouts = (await inBranch('get', '/payroll/payouts')).body.data;
+    expect(payouts.map((p) => [p.status, p.commissionAmount]).sort()).toEqual([['paid', 30000], ['pending', 7000]]);
+  });
+
+  test('payouts can still be paid after their expense category was renamed', async () => {
+    const rename = (name) => inBranch('patch', `/expenses/categories/${commissionCategory}`, { name });
+    expect((await rename('Pay for stylists')).status).toBe(200);
+    expect((await inBranch('delete', `/expenses/categories/${commissionCategory}`)).status).toBe(400);
+    const pending = (await inBranch('get', '/payroll/payouts?status=pending')).body.data[0];
+    const paid = await inBranch('post', `/payroll/payouts/${pending.id}/pay`, { paymentMethod: 'cash', paidDate: today.toISODate() });
+    expect(paid.status).toBe(200);
+    const expense = await db.queryOne('SELECT category_id FROM expenses WHERE id = ?', [paid.body.data.expenseId]);
+    expect(expense.category_id).toBe(commissionCategory);
+    await rename('Staff commissions');
+
+    // Other categories still get a code that follows their name, so an old name can be used again.
+    const other = (await inBranch('post', '/expenses/categories', { name: 'Test snacks' })).body.data;
+    expect((await inBranch('patch', `/expenses/categories/${other.id}`, { name: 'Test drinks' })).body.data.slug).toBe('test-drinks');
+    await inBranch('delete', `/expenses/categories/${other.id}`);
   });
 
   test('old salary endpoints are gone', async () => {

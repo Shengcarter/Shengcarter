@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const { signIn, uniquePhone, db } = require('./helpers');
 
 async function pick() {
@@ -155,6 +156,32 @@ describe('POS transactions', () => {
     expect(new Set(numbers).size).toBe(5);
     expect(numbers[4] - numbers[0]).toBe(4);
     expect((await db.queryOne('SELECT quantity FROM products WHERE id = ?', [product.id])).quantity).toBe(before - 5);
+  });
+
+  test('a sale sent again after a lost answer is saved once', async () => {
+    const { product } = await pick();
+    const stock = async () => (await db.queryOne('SELECT quantity FROM products WHERE id = ?', [product.id])).quantity;
+    const requestId = crypto.randomBytes(16).toString('hex');
+    // The whole stock: a second sale could not even be made, but the cashier must still get the first one back.
+    const cart = { requestId, items: [{ type: 'product', productId: product.id, quantity: product.quantity }], payments: [{ method: 'cash', amount: 100000000 }] };
+
+    // A refused try saves nothing, so the corrected cart goes through with the same id.
+    expect((await admin.post('/sales', { ...cart, payments: [] })).status).toBe(422);
+    const [first, second] = await Promise.all([admin.post('/sales', cart), admin.post('/sales', cart)]);
+    const third = await admin.post('/sales', cart);
+    expect([first.status, second.status, third.status]).toEqual([201, 201, 201]);
+    const { id, invoiceNumber, ...sale } = first.body.data;
+    expect([second.body.data.id, third.body.data.id]).toEqual([id, id]);
+    expect(sale).not.toHaveProperty('requestHash');
+    expect(await stock()).toBe(0);
+
+    // Changed after it was saved: neither saved again nor silently dropped.
+    const changed = await admin.post('/sales', { ...cart, notes: 'Changed' });
+    expect(changed.status).toBe(409);
+    expect(changed.body.message).toContain(invoiceNumber);
+
+    expect((await admin.post(`/sales/${id}/void`, { reason: 'Test' })).status).toBe(200);
+    expect(await stock()).toBe(product.quantity);
   });
 
   test('receipts and invoices are generated as PDF', async () => {

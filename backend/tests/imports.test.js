@@ -4,6 +4,8 @@ const ExcelJS = require('exceljs');
 const { DateTime } = require('luxon');
 const { signIn, DEMO, getApp, request, db } = require('./helpers');
 const settings = require('../src/services/settingsService');
+const importService = require('../src/services/importService');
+const { parseSpreadsheet } = require('../src/services/imports/spreadsheet');
 
 /** Build an .xlsx upload from a header row and data rows. */
 async function workbook(rows, sheetName = 'Sheet1') {
@@ -29,6 +31,22 @@ describe('sales charge exactly the listed price', () => {
     expect(quote.body.data.taxAmount).toBe(0);
     expect(quote.body.data.total).toBe(Number(s.price));
   });
+});
+
+test('a stray cell far down the sheet does not hold up the server', async () => {
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet('Sheet1');
+  sheet.addRows([['Full name', 'Phone', 'Notes'], ['Asha', '0799111001'], [], ['Juma', '0799111002', 'Braids']]);
+  sheet.getCell('A5000').value = ' ';
+  const file = Buffer.from(await wb.xlsx.writeBuffer());
+  const started = Date.now();
+  const { rows } = await parseSpreadsheet(file, 'customers.xlsx', ['Full name', 'Phone', 'Notes'].map((label) => ({ key: label, label })));
+  expect(rows).toEqual([
+    { rowNumber: 2, values: { 'Full name': 'Asha', Phone: '0799111001', Notes: null } },
+    { rowNumber: 4, values: { 'Full name': 'Juma', Phone: '0799111002', Notes: 'Braids' } },
+  ]);
+  // Counting the columns of the whole sheet for every cell took several seconds here.
+  expect(Date.now() - started).toBeLessThan(2000);
 });
 
 describe('importing customers', () => {
@@ -224,6 +242,18 @@ describe('importing past sales', () => {
     expect(byRow[2].status).toBe('skip');
     expect(byRow[2].messages[0]).toMatch(/already imported/);
     expect(byRow[4].status).toBe('skip');
+  });
+
+  test('the same file sent twice at once is imported once', async () => {
+    const ctx = { userId: admin.loginResponse.body.data.user.id, user: { isSuperAdmin: true }, branchId: (await db.queryOne('SELECT id FROM branches WHERE is_default = 1')).id };
+    const buffer = await workbook([header, [day.toISODate(), '', 'R-9100', '', '', '', service.name, staff.full_name, 1, 5000, 'cash', '']]);
+    const run = () => importService.run('sales', { buffer, originalname: 'twice.xlsx' }, {}, ctx);
+    const [first, second] = await Promise.allSettled([run(), run()]);
+    expect(first.value.imported).toBe(1);
+    expect(second.reason).toMatchObject({ statusCode: 409 });
+    expect((await db.queryOne("SELECT COUNT(*) AS n FROM sales WHERE import_reference = 'R-9100'")).n).toBe(1);
+    // The next one may start, and sees what is already in.
+    await expect(run()).rejects.toThrow(/nothing new to import/);
   });
 
   test('refunding an imported sale does not put stock back', async () => {

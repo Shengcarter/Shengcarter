@@ -117,11 +117,11 @@ export const http = {
   put: (url, data, options) => request({ method: 'put', url, data, ...options }),
   patch: (url, data, options) => request({ method: 'patch', url, data, ...options }),
   delete: (url, options) => request({ method: 'delete', url, ...options }),
-  upload: (url, field, file, extra = {}) => {
+  upload: (url, field, file, extra = {}, options = {}) => {
     const form = new FormData();
     form.append(field, file);
     Object.entries(extra).forEach(([k, v]) => form.append(k, v));
-    return request({ method: 'post', url, data: form, headers: { 'Content-Type': 'multipart/form-data' } });
+    return request({ method: 'post', url, data: form, headers: { 'Content-Type': 'multipart/form-data' }, ...options });
   },
 };
 

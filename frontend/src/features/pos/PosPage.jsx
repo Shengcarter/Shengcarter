@@ -19,7 +19,15 @@ import { PaymentModal } from './PaymentModal';
 import { ReceiptModal } from './ReceiptModal';
 import { salesApi } from './api';
 
-const EMPTY_CART = { customer: null, appointment: null, items: [], discount: { type: 'none', value: '' }, loyaltyPoints: '', notes: '', backdate: null };
+/**
+ * Each cart has its own id, sent with the sale: the server saves one sale per
+ * id, even when it is sent again. (crypto.randomUUID needs HTTPS, which a till
+ * on the salon's network may not have.)
+ */
+const emptyCart = () => ({
+  requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
+  customer: null, appointment: null, items: [], discount: { type: 'none', value: '' }, loyaltyPoints: '', notes: '', backdate: null,
+});
 
 /** Today in the browser, as YYYY-MM-DD (the server checks against the salon's time zone). */
 const todayIso = () => {
@@ -61,10 +69,10 @@ function cartReducer(state, action) {
     case 'backdate':
       return { ...state, backdate: action.backdate === null ? null : { ...(state.backdate || {}), ...action.backdate } };
     case 'load':
-      return { ...EMPTY_CART, ...action.cart };
+      return { ...emptyCart(), ...action.cart };
     case 'reset':
       // Recording several earlier sales in a row keeps the date and reason.
-      return action.keepBackdate ? { ...EMPTY_CART, backdate: state.backdate } : EMPTY_CART;
+      return action.keepBackdate ? { ...emptyCart(), backdate: state.backdate } : emptyCart();
     default:
       return state;
   }
@@ -485,7 +493,7 @@ export default function PosPage() {
   const [params, setParams] = useSearchParams();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const ownEmployeeId = useAuthStore((s) => s.user?.employeeId);
-  const [cart, dispatch] = useReducer(cartReducer, EMPTY_CART);
+  const [cart, dispatch] = useReducer(cartReducer, undefined, emptyCart);
   const [cartOpen, setCartOpen] = useState(false);
   const [paying, setPaying] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -560,7 +568,7 @@ export default function PosPage() {
   const completeSale = async (payments) => {
     setSubmitting(true);
     try {
-      const res = await salesApi.create({ ...payload, payments });
+      const res = await salesApi.create({ ...payload, payments, requestId: cart.requestId });
       setPaying(false);
       setCartOpen(false);
       setCompletedSale(res.data);
