@@ -42,6 +42,8 @@ services:
       PORT: 5000
       DATABASE_HOST: mysql
       DATABASE_PORT: 3306
+      # MySQL is only on the Compose network, never published: its sign-in key can be fetched safely.
+      DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
       # Nginx in the frontend container serves the web app and forwards /api.
       SERVE_FRONTEND: "false"
       # Number of proxies in front of the API: 1 = the frontend container.

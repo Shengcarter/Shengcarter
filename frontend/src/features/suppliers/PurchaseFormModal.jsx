@@ -14,7 +14,7 @@ const emptyLine = () => ({ productId: '', quantity: '1', unitCost: '' });
 export function PurchaseFormModal({ open, onClose, supplierId, onSaved }) {
   const qc = useQueryClient();
   const suppliers = useSupplierOptions({ enabled: open });
-  const products = useProductList({ limit: 100, sortBy: 'name', sortOrder: 'asc' });
+  const products = useProductList({ limit: 1000, sortBy: 'name', sortOrder: 'asc' }, { enabled: open });
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState([]);

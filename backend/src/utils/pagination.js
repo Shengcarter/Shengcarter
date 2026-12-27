@@ -4,9 +4,12 @@ const db = require('../config/database');
 
 const MAX_LIMIT = 100;
 
-function getPaging({ page = 1, limit = 20 } = {}) {
+// The till and purchase forms load the whole product list at once.
+const PRODUCT_LIST_MAX = 1000;
+
+function getPaging({ page = 1, limit = 20 } = {}, max = MAX_LIMIT) {
   const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
-  const safeLimit = Math.min(MAX_LIMIT, Math.max(1, Number.parseInt(limit, 10) || 20));
+  const safeLimit = Math.min(max, Math.max(1, Number.parseInt(limit, 10) || 20));
   return { page: safePage, limit: safeLimit, offset: (safePage - 1) * safeLimit };
 }
 
@@ -43,4 +46,4 @@ async function paginate({ select, from, countFrom, params = [], orderBy, paging 
   return { rows, pagination: buildPagination(Number(countRow.total), paging) };
 }
 
-module.exports = { getPaging, buildPagination, getSort, paginate, MAX_LIMIT };
+module.exports = { getPaging, buildPagination, getSort, paginate, MAX_LIMIT, PRODUCT_LIST_MAX };

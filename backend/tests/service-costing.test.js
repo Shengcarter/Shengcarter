@@ -8,7 +8,8 @@ const serviceFinance = require('../src/services/serviceFinanceService');
 
 /**
  * Service costing end to end: the products a service actually uses are
- * costed at the recorded purchase cost and taken out of stock, and the money
+ * costed at their selling price (the purchase price when they have none, as
+ * the fixtures here) and taken out of stock, and the money
  * is split price − products → 30% operations → 50% staff / 50% salon, stored
  * in full per service. Runs on its own branch so every figure is exact.
  */
@@ -337,6 +338,70 @@ describe('service costing', () => {
     const blocked = await inBranch('patch', `/sales/${sale.id}/items/${sale.items[0].id}/costing`, { consumption: [], reason: 'None used' });
     expect(blocked.status).toBe(409);
     expect(blocked.body.message).toMatch(/already paid out/);
+  });
+
+  test('products used are deducted at their selling price; cost of goods and stock keep the purchase price', async () => {
+    // A pack bought at 3,000 and sold at 5,000; a 500 ml bottle bought at 6,000 and sold at 10,000 (12 / 20 per ml).
+    const product = async (body) => (await inBranch('post', '/products', { isRetail: false, ...body })).body.data;
+    const pack = await product({ name: 'Marked-up Hair', sku: 'CST-MHAIR', unit: 'pack', purchasePrice: 3000, sellingPrice: 5000, openingStock: 10 });
+    const oil = await product({ name: 'Marked-up Oil', sku: 'CST-MOIL', unit: 'bottle', usageUnit: 'ml', usagePerUnit: 500, purchasePrice: 6000, sellingPrice: 10000, openingStock: 2 });
+    expect((await inBranch('get', '/products/usable')).body.data.find((p) => p.id === oil.id)).toMatchObject({ unitCost: 20 });
+
+    const res = await sell([braidsLine([{ productId: pack.id, quantity: 2 }, { productId: oil.id, quantity: 100 }])]);
+    expect(res.status).toBe(201);
+    const sale = res.body.data;
+    const line = sale.items[0];
+    // The split takes 2 × 5,000 + 100 ml × 20 = 12,000 off the 50,000.
+    expect(money(await finance(line.id))).toEqual({ price: 50000, productCost: 12000, afterProducts: 38000, operations: 11400, distributable: 26600, staffPool: 13300, salonProfit: 13300 });
+    // Cost of goods is what they cost the salon: 2 × 3,000 + 100 ml × 12 = 7,200.
+    const costOfGoods = async () => Number((await db.queryOne('SELECT cost_of_goods FROM sales WHERE id = ?', [sale.id])).cost_of_goods);
+    expect(await costOfGoods()).toBe(7200);
+    expect(Number((await finance(line.id)).purchase_cost)).toBe(7200);
+    const used = await db.query('SELECT product_id, unit_cost, total_cost, purchase_cost FROM sale_item_products WHERE sale_item_id = ? ORDER BY product_id', [line.id]);
+    expect(used.map((u) => [u.product_id, Number(u.unit_cost), Number(u.total_cost), Number(u.purchase_cost)])).toEqual([[pack.id, 5000, 10000, 6000], [oil.id, 20, 2000, 1200]]);
+    const ledger = await db.query("SELECT unit_cost FROM inventory_transactions WHERE type = 'service_use' AND reference_id = ? ORDER BY product_id", [sale.id]);
+    expect(ledger.map((l) => Number(l.unit_cost))).toEqual([3000, 6000]);
+
+    // A correction keeps the prices the products were used at; a changed quantity scales both.
+    const corrected = await inBranch('patch', `/sales/${sale.id}/items/${line.id}/costing`, {
+      consumption: [{ productId: pack.id, quantity: 3 }, { productId: oil.id, quantity: 100 }], reason: 'Three packs',
+    });
+    expect(corrected.status).toBe(200);
+    expect(money(await finance(line.id))).toMatchObject({ productCost: 17000 });
+    expect(await costOfGoods()).toBe(10200);
+
+    // A void puts them back in stock valued at the purchase price of a whole pack or bottle.
+    expect((await inBranch('post', `/sales/${sale.id}/void`, { reason: 'Recorded twice' })).status).toBe(200);
+    const back = await db.query("SELECT product_id, unit_cost FROM inventory_transactions WHERE type = 'void' AND reference_id = ? ORDER BY product_id", [sale.id]);
+    expect(back.map((b) => [b.product_id, Number(b.unit_cost)])).toEqual([[pack.id, 3000], [oil.id, 6000]]);
+  });
+
+  test('corrections cost products used from their exact unit cost; a corrected cost changes cost of goods only where there was no markup', async () => {
+    // No selling price: 6,200 a 500 ml bottle is 12.4 per ml for the split and for cost of goods alike.
+    const plain = (await inBranch('post', '/products', {
+      isRetail: false, name: 'Plain Oil', sku: 'CST-POIL', unit: 'bottle', usageUnit: 'ml', usagePerUnit: 500, purchasePrice: 6200, sellingPrice: 0, openingStock: 2,
+    })).body.data;
+    const marked = (await inBranch('post', '/products', {
+      isRetail: false, name: 'Marked-up Pack', sku: 'CST-MPACK', unit: 'pack', purchasePrice: 3000, sellingPrice: 5000, openingStock: 10,
+    })).body.data;
+    const sale = (await sell([braidsLine([{ productId: plain.id, quantity: 1 }, { productId: marked.id, quantity: 1 }])])).body.data;
+    const line = sale.items[0];
+    const costOfGoods = async () => Number((await db.queryOne('SELECT cost_of_goods FROM sales WHERE id = ?', [sale.id])).cost_of_goods);
+    const correct = (consumption) => inBranch('patch', `/sales/${sale.id}/items/${line.id}/costing`, { consumption, reason: 'Corrected' });
+    expect(await costOfGoods()).toBe(12 + 3000);
+
+    // 100 ml is 1,240 (100 × 12.4), not 100 × the rounded 12 saved for 1 ml.
+    expect((await correct([{ productId: plain.id, quantity: 100 }, { productId: marked.id, quantity: 1 }])).status).toBe(200);
+    expect(money(await finance(line.id))).toMatchObject({ productCost: 1240 + 5000 });
+    expect(await costOfGoods()).toBe(1240 + 3000);
+
+    // A corrected cost per unit: the plain oil's is what it cost the salon too; the marked-up pack's is only the deduction.
+    expect((await correct([{ productId: plain.id, quantity: 100, unitCost: 15 }, { productId: marked.id, quantity: 1, unitCost: 6000 }])).status).toBe(200);
+    expect(money(await finance(line.id))).toMatchObject({ productCost: 1500 + 6000 });
+    expect(await costOfGoods()).toBe(1500 + 3000);
+    const revision = await db.queryOne('SELECT after_data FROM sale_item_finance_revisions WHERE sale_item_id = ? ORDER BY id DESC LIMIT 1', [line.id]);
+    const after = typeof revision.after_data === 'string' ? JSON.parse(revision.after_data) : revision.after_data;
+    expect(after.purchaseCost).toBe(4500);
   });
 
   test('a refund reverses the staff pay; products used stay used', async () => {

@@ -58,7 +58,7 @@ function errorHandler(err, req, res, _next) {
   }
 
   const logContext = { err, method: req.method, url: req.originalUrl, userId: req.user?.id, status };
-  if (status >= 500) logger.error(logContext, 'Unhandled error');
+  if (status >= 500 && code !== 'RESTORE_IN_PROGRESS') logger.error(logContext, 'Unhandled error');
   else if (status !== 401 && status !== 404) logger.warn({ method: req.method, url: req.originalUrl, status, message }, 'Request rejected');
 
   const body = { success: false, message, errors };

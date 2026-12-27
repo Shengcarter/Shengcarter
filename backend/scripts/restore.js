@@ -49,8 +49,11 @@ async function confirm(file) {
   try {
     console.log(`• Restoring ${path.basename(file)} into "${config.db.database}"...`);
     const result = await backupService.restoreFile(file, { onProgress: (n) => process.stdout.write(`\r  ${n} statements`) });
+    // This restore replaces any interrupted one, and sessions ended since the backup must not come back.
+    backupService.clearRestoreMarker();
+    await backupService.endAllSessions().catch(() => console.warn('\n! The sessions in the restored data could not be ended (an older backup): they expire on their own.'));
     console.log(`\n✔ Restore complete: ${result.statements} statements in ${Math.round((Date.now() - started) / 1000)}s.`);
-    console.log('  Start the application again. Users may need to sign in again.');
+    console.log('  Start the application again. Everyone signs in again.');
     await db.close().catch(() => {});
     process.exit(0);
   } catch (error) {

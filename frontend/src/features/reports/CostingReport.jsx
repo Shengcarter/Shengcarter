@@ -119,7 +119,7 @@ export function CostingReport({ params }) {
             <div className="mt-6 grid gap-6 xl:grid-cols-2">
               <ReportTable
                 title="By product"
-                description="Products used on services, at their cost when used"
+                description="Products used on services: the cost taken off the service price (selling price; purchase price for sales before that change)"
                 rows={r.products.map((x) => ({ ...x, rowId: `${x.id}-${x.unit}` }))}
                 rowKey="rowId"
                 columns={[

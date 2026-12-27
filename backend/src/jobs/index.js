@@ -13,18 +13,21 @@ const inventoryService = require('../services/inventoryService');
  * because their schedule is configurable in Settings.
  */
 const tasks = [];
+let busy = 0;
 
 function guarded(name, fn) {
   let running = false;
   return async () => {
     if (running) return;
     running = true;
+    busy += 1;
     try {
       await fn();
     } catch (error) {
       logger.error({ err: error, job: name }, 'Background job failed');
     } finally {
       running = false;
+      busy -= 1;
     }
   };
 }
@@ -45,9 +48,15 @@ function start() {
   logger.info(`Background jobs started: ${JOBS.map((j) => j.name).join(', ')}`);
 }
 
+/** Stop every job; returns whether they were running. */
 function stop() {
+  const wereRunning = tasks.length > 0;
   for (const task of tasks) task.stop();
   tasks.length = 0;
+  return wereRunning;
 }
 
-module.exports = { start, stop, register, guarded, JOBS };
+/** How many jobs are running right now (a restore waits for them). */
+const isBusy = () => busy;
+
+module.exports = { start, stop, register, guarded, busy: isBusy, JOBS };

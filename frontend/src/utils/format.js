@@ -54,9 +54,12 @@ export function formatMoney(amount, { compact = false, maxDecimals } = {}) {
   return moneyFormatter(locale, currency, decimals, maxDecimals ?? decimals).format(value);
 }
 
+const numberFormatters = new Map();
 export function formatNumber(value, options = {}) {
   const { locale } = getFormatSettings();
-  return new Intl.NumberFormat(locale, options).format(Number(value || 0));
+  const key = `${locale}|${JSON.stringify(options)}`;
+  if (!numberFormatters.has(key)) numberFormatters.set(key, new Intl.NumberFormat(locale, options));
+  return numberFormatters.get(key).format(Number(value || 0));
 }
 
 export function formatPercent(value, digits = 1) {

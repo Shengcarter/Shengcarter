@@ -100,8 +100,10 @@ export function ProductFormModal({ open, onClose, product }) {
   });
 
   const currency = getFormatSettings().currency;
-  const [unit, usageUnit, usagePerUnit, purchasePrice] = watch(['unit', 'usageUnit', 'usagePerUnit', 'purchasePrice']);
-  const costPerUse = usageUnit && Number(usagePerUnit) > 0 && Number(purchasePrice) >= 0 ? Number(purchasePrice) / Number(usagePerUnit) : null;
+  const [unit, usageUnit, usagePerUnit, purchasePrice, sellingPrice] = watch(['unit', 'usageUnit', 'usagePerUnit', 'purchasePrice', 'sellingPrice']);
+  // Services use the selling price, or the purchase price when there is none (as the server does).
+  const usePrice = Number(sellingPrice) > 0 ? Number(sellingPrice) : Number(purchasePrice);
+  const costPerUse = usageUnit && Number(usagePerUnit) > 0 && usePrice >= 0 ? usePrice / Number(usagePerUnit) : null;
 
   return (
     <>
@@ -144,7 +146,7 @@ export function ProductFormModal({ open, onClose, product }) {
             <Input label={`How many in one ${unit || 'unit'}`} type="number" min="0" step="any" placeholder="500" error={errors.usagePerUnit?.message} {...register('usagePerUnit')} />
             {costPerUse !== null ? (
               <p className="col-span-2 text-xs text-muted">
-                1 {unit} = {usagePerUnit} {usageUnit}, so services are costed at {formatMoney(costPerUse, { maxDecimals: 2 })} per {usageUnit}.
+                1 {unit} = {usagePerUnit} {usageUnit}, so services are costed at {formatMoney(costPerUse, { maxDecimals: 2 })} per {usageUnit} ({Number(sellingPrice) > 0 ? 'selling price' : 'purchase price, as no selling price is set'}).
               </p>
             ) : null}
           </div>

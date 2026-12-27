@@ -159,7 +159,7 @@ async function getProductDetail(id, ctx) {
  */
 async function usableProducts(ctx) {
   const rows = await db.query(
-    `SELECT p.id, p.name, p.sku, p.barcode, p.unit, p.usage_unit, p.usage_per_unit, p.purchase_price, p.quantity, p.is_retail, c.name AS category
+    `SELECT p.id, p.name, p.sku, p.barcode, p.unit, p.usage_unit, p.usage_per_unit, p.purchase_price, p.selling_price, p.quantity, p.is_retail, c.name AS category
      FROM products p LEFT JOIN product_categories c ON c.id = p.category_id
      WHERE p.branch_id = ? AND p.status = 'active' ORDER BY p.is_retail, p.name`,
     [ctx.branchId],

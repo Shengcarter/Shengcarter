@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, DatabaseBackup, Download, HardDriveDownload, Info, Save, ShieldCheck, Trash2 } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, EmptyState, ErrorState, Input, Select, SkeletonRows, StatusBadge, Switch } from '../../components/ui';
-import { downloadFile, http } from '../../api/client';
+import { AlertTriangle, DatabaseBackup, Download, HardDriveDownload, Info, Save, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, EmptyState, ErrorState, Input, PasswordInput, Select, SkeletonRows, StatusBadge, Switch } from '../../components/ui';
+import { downloadFile, http, request } from '../../api/client';
+import { queryClient } from '../../api/queryClient';
+import { useAuthStore } from '../../store/authStore';
+import { announceSignOut, goToSignIn } from '../auth/sessionSync';
 import { formatDateTime, formatNumber } from '../../utils/format';
 
 const SCHEDULES = [
@@ -81,6 +84,144 @@ function ScheduleForm({ settings, onSaved }) {
           <Button icon={Save} loading={saving} onClick={save}>Save schedule</Button>
         </div>
       </div>
+    </Card>
+  );
+}
+
+/**
+ * Restore a backup downloaded from this system (Super Admin only): it replaces
+ * all data, so it asks for the password and a typed confirmation. The server
+ * makes a safety backup first and puts it back if anything goes wrong.
+ */
+function RestoreCard() {
+  const isSuperAdmin = useAuthStore((s) => Boolean(s.user?.isSuperAdmin));
+  const inputRef = useRef(null);
+  const [file, setFile] = useState(null);
+  const [password, setPassword] = useState('');
+  const [passphrase, setPassphrase] = useState('');
+  const [typed, setTyped] = useState('');
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const MAX_MB = 200;
+
+  const close = () => {
+    if (busy) return;
+    setFile(null);
+    setPassword('');
+    setPassphrase('');
+    setTyped('');
+    setErrors({});
+  };
+
+  const restore = async () => {
+    setBusy(true);
+    setErrors({});
+    setProgress(0);
+    const form = new FormData();
+    form.append('file', file);
+    form.append('password', password);
+    if (passphrase) form.append('passphrase', passphrase);
+    try {
+      const res = await request({
+        method: 'post', url: '/backups/restore', data: form, headers: { 'Content-Type': 'multipart/form-data' },
+        // Uploading and restoring a large backup can take minutes.
+        timeout: 0,
+        onUploadProgress: (e) => setProgress(e.total ? Math.round((e.loaded / e.total) * 100) : null),
+      });
+      // Every session has ended: the accounts are now the backup's. Signing out clears the old refresh cookie.
+      await http.post('/auth/logout').catch(() => {});
+      useAuthStore.getState().clearSession();
+      queryClient.clear();
+      announceSignOut();
+      goToSignIn(res.data?.unreadableTwoStep ? 'restoredTwoStep' : 'restored');
+    } catch (error) {
+      const fields = Object.fromEntries((error.errors || []).map((e) => [e.field, e.message]));
+      setErrors(fields);
+      // The upload finished but the answer never came (connection or proxy time-out): the server may still be restoring.
+      const lostAnswer = progress === 100 && (!error.status || [502, 504].includes(error.status));
+      toast.error(
+        lostAnswer
+          ? 'The connection was lost while the backup was being restored. Wait a minute, then reload the page: if the restore finished, you will be asked to sign in again.'
+          : fields.file || fields.password || fields.passphrase || error.message,
+        { duration: 15_000 },
+      );
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  return (
+    <Card className="p-5">
+      <div className="flex gap-3">
+        <Info className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
+        <div className="min-w-0 space-y-2 text-sm text-muted">
+          <p className="font-medium text-fg">Restore a backup</p>
+          <p>
+            Bring back the data from a backup downloaded from this system, for example after installing a new version. It replaces all current data
+            (sales, customers, staff, stock, settings and user accounts). A safety backup of the current data is made first and put back if anything goes wrong.
+            An older backup is brought up to date automatically.
+          </p>
+          {isSuperAdmin ? (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <input
+                ref={inputRef}
+                type="file"
+                accept=".gz,.enc,.sql"
+                className="hidden"
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0];
+                  e.target.value = '';
+                  if (chosen && chosen.size > MAX_MB * 1024 * 1024) toast.error(`${chosen.name} is too large to restore here (the limit is ${MAX_MB} MB).`);
+                  else if (chosen) setFile(chosen);
+                }}
+              />
+              <Button variant="secondary" icon={Upload} onClick={() => inputRef.current?.click()}>Choose backup file…</Button>
+              <span className="text-xs">.sql.gz, .sql.gz.enc or .sql, up to {MAX_MB} MB</span>
+            </div>
+          ) : (
+            <p className="text-warning">Only a Super Admin can restore a backup.</p>
+          )}
+          <p>
+            Photos, the logo and expense receipts are files, not part of the database backup: copy <span className="font-mono text-fg">backend/storage/uploads</span> across
+            yourself (the Windows <span className="font-mono text-fg">backup.bat</span> copies them). On the server a backup can also be restored with{' '}
+            <span className="font-mono text-fg">npm run restore -- &lt;file&gt;</span>.
+          </p>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(file)}
+        onClose={close}
+        onConfirm={restore}
+        danger
+        loading={busy}
+        confirmDisabled={typed.trim().toUpperCase() !== 'RESTORE' || !password}
+        title="Replace all data with this backup?"
+        message={`${file?.name || ''} (${size(file?.size)}) will replace ALL current data, including user accounts. Everyone will be signed out and must sign in with an account from the backup.`}
+        confirmLabel="Restore backup"
+      >
+        <div className="space-y-3">
+          <PasswordInput label="Your password" data-autofocus autoComplete="current-password" value={password} error={errors.password} disabled={busy} onChange={(e) => setPassword(e.target.value)} />
+          <Input
+            label="Backup encryption key"
+            hint="Only for an encrypted backup (.enc) made with a different key from this system's."
+            type="password"
+            autoComplete="off"
+            value={passphrase}
+            error={errors.passphrase}
+            disabled={busy}
+            onChange={(e) => setPassphrase(e.target.value)}
+          />
+          <Input label="Type RESTORE to confirm" autoComplete="off" value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} />
+          {errors.file ? <p className="text-sm text-danger">{errors.file}</p> : null}
+          {busy ? (
+            <p role="status" className="text-sm text-warning">
+              {progress !== null && progress < 100 ? `Uploading… ${progress}%` : 'Checking and restoring the backup. Do not close this page.'}
+            </p>
+          ) : null}
+        </div>
+      </ConfirmDialog>
     </Card>
   );
 }
@@ -164,7 +305,7 @@ export function BackupSettings() {
             { key: 'size', header: 'Size', align: 'right', render: (b) => <span className="whitespace-nowrap">{size(b.sizeBytes)}</span> },
             {
               key: 'createdAt', header: 'Created', hideOnMobile: true,
-              render: (b) => <span className="whitespace-nowrap">{formatDateTime(b.createdAt)}<span className="block text-xs text-muted">{b.createdByName || (b.type === 'scheduled' ? 'Scheduler' : 'Command line')}</span></span>,
+              render: (b) => <span className="whitespace-nowrap">{formatDateTime(b.createdAt)}<span className="block text-xs text-muted">{b.createdByName || (b.type === 'scheduled' ? 'Scheduler' : b.filename.includes('-beforerestore.') ? 'Before a restore' : 'Command line')}</span></span>,
             },
             {
               key: 'actions',
@@ -185,18 +326,7 @@ export function BackupSettings() {
         />
       </Card>
 
-      <Card className="p-5">
-        <div className="flex gap-3">
-          <Info className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
-          <div className="space-y-2 text-sm text-muted">
-            <p className="font-medium text-fg">Restoring a backup</p>
-            <p>Restoring replaces all current data, so it is done on the server, not in the browser. Stop the application, then run:</p>
-            <pre className="overflow-x-auto rounded-xl bg-surface-2 px-4 py-3 font-mono text-xs text-fg">cd backend{'\n'}npm run restore -- storage/backups/&lt;file name&gt;</pre>
-            <p>An encrypted backup (<span className="font-mono text-fg">.enc</span>) needs the same <span className="font-mono text-fg">BACKUP_ENCRYPTION_KEY</span> in <span className="font-mono text-fg">.env</span>; it is checked in full before anything is changed, so a damaged or altered file is refused.</p>
-            <p>On Windows you can also double-click <span className="font-mono text-fg">restore.bat</span> in the installation folder. Uploaded files (logo, photos, receipts) live in <span className="font-mono text-fg">backend/storage/uploads</span> — the Windows <span className="font-mono text-fg">backup.bat</span> copies them too.</p>
-          </div>
-        </div>
-      </Card>
+      <RestoreCard />
 
       <ConfirmDialog
         open={Boolean(deleting)}

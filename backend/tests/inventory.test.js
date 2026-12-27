@@ -15,6 +15,24 @@ describe('inventory', () => {
     product = res.body.data;
   });
 
+  test('the till can load more than 100 products at once', async () => {
+    const before = (await admin.get('/products?limit=100')).body.pagination.total;
+    const branch = await db.queryOne('SELECT branch_id FROM products WHERE id = ?', [product.id]);
+    const values = Array.from({ length: Math.max(0, 101 - before) }, (_, i) => [branch.branch_id, `Bulk Product ${i}`, `BULK-${i}`, 'piece', 0]);
+    if (values.length) await db.query('INSERT INTO products (branch_id, name, sku, unit, min_stock) VALUES ?', [values]);
+    try {
+      const res = await admin.get('/products?limit=1000');
+      expect(res.status).toBe(200);
+      expect(res.body.data.length).toBeGreaterThan(100);
+      expect(res.body.pagination.limit).toBe(1000);
+      expect((await admin.get('/products?limit=1001')).status).toBe(422);
+      // Other lists keep their limit of 100.
+      expect((await admin.get('/customers?limit=1000')).status).toBe(422);
+    } finally {
+      await db.query("DELETE FROM products WHERE sku LIKE 'BULK-%'");
+    }
+  });
+
   test('opening stock is recorded in the ledger', async () => {
     expect(await stock(product.id)).toBe(10);
     const row = await db.queryOne("SELECT quantity_change FROM inventory_transactions WHERE product_id = ? AND type = 'opening'", [product.id]);

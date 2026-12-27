@@ -111,6 +111,16 @@ http {
     listen 80;
     server_name _;
     client_max_body_size 10m;
+    # Restoring a backup from Settings → Backups uploads the whole file.
+    location = /api/backups/restore {
+      client_max_body_size 200m;
+      proxy_pass http://127.0.0.1:5000;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 900s;
+      proxy_send_timeout 900s;
+    }
     location / {
       proxy_pass http://127.0.0.1:5000;
       proxy_http_version 1.1;
@@ -237,7 +247,7 @@ sudo nginx -t && sudo systemctl reload nginx
 The example file [`docs/deploy/nginx-zola-stylish.conf`](deploy/nginx-zola-stylish.conf):
 
 - forwards all requests to `127.0.0.1:5000` with `X-Forwarded-For` / `X-Forwarded-Proto` (the app's rate limiting and activity log use the real client address because `TRUST_PROXY=true`);
-- allows 10 MB request bodies (uploads are limited to `MAX_UPLOAD_MB`, 5 MB by default, by the app);
+- allows 10 MB request bodies (uploads are limited to `MAX_UPLOAD_MB`, 5 MB by default, by the app), except a backup restored from *Settings → Backups*: up to 200 MB and 15 minutes;
 - gives report exports up to 180 seconds;
 - blocks access to hidden files such as `.env` as a second line of defence (the app never serves them).
 
@@ -333,7 +343,7 @@ COOKIE_SECURE=true
 APP_URL=https://salon.example.com
 ```
 
-Use [`docs/deploy/nginx-zola-stylish.conf`](deploy/nginx-zola-stylish.conf) with `proxy_pass http://127.0.0.1:8080;`, then run certbot as in section 6 and `docker compose up -d`.
+Use [`docs/deploy/nginx-zola-stylish.conf`](deploy/nginx-zola-stylish.conf) with `server 127.0.0.1:8080;` in its `upstream` block (every `location` uses it), then run certbot as in section 6 and `docker compose up -d`.
 
 ### Docker notes
 

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { formatNumber } from '../../utils/format';
@@ -38,8 +38,19 @@ export function ProductPicker({ products = [], onSelect, placeholder = 'Add prod
       const exact = (p) => (q && [p.sku, p.barcode].some((v) => v && String(v).toLowerCase() === q) ? 0 : 1);
       return exact(a) - exact(b);
     });
-    return found.slice(0, 30);
+    // Every match is listed (the list scrolls): cutting it off hid products from the till.
+    return found;
   }, [products, query]);
+
+  // Keep the option chosen with the arrow keys in view, scrolling the list only (never the page).
+  const activeId = open ? matches[active]?.id : undefined;
+  useEffect(() => {
+    const option = activeId !== undefined ? document.getElementById(`${listId}-${activeId}`) : null;
+    const list = option?.parentElement;
+    if (!list) return;
+    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+    else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight;
+  }, [activeId, listId]);
 
   const choose = (product) => {
     if (!product) return;

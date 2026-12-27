@@ -1,11 +1,13 @@
 'use strict';
 
 const { Router } = require('express');
+const fs = require('fs');
+const bcrypt = require('bcryptjs');
 const config = require('../config');
 const { z } = require('zod');
 const validate = require('../middleware/validate');
 const { requirePermission, hasPermission } = require('../middleware/auth');
-const { heavyLimiter } = require('../middleware/rateLimiters');
+const { heavyLimiter, accountSecurityLimiter } = require('../middleware/rateLimiters');
 const ApiError = require('../utils/ApiError');
 const { sendSuccess, sendCreated } = require('../utils/response');
 const { isoDate, idParam, booleanish } = require('../validators/common');
@@ -17,6 +19,7 @@ const { insights } = require('../services/insightService');
 const backupService = require('../services/backupService');
 const settingsService = require('../services/settingsService');
 const auditService = require('../services/auditService');
+const { backupUpload } = require('../middleware/upload');
 
 /*
  * Dashboard, reports (with PDF / Excel / CSV export), insights and backups.
@@ -112,6 +115,32 @@ backupRouter.put('/settings', async (req, res) => {
   backupService.schedule();
   sendSuccess(res, data, 'Backup settings saved');
 });
+// Restoring replaces every account and permission, so only a Super Admin may, with their password.
+backupRouter.post(
+  '/restore',
+  (req, _res, next) => {
+    if (!req.ctx.user?.isSuperAdmin) throw ApiError.forbidden('Only a Super Admin can restore a backup: it replaces every account and permission.');
+    next();
+  },
+  // As strict as changing a password: the password is checked here.
+  accountSecurityLimiter,
+  backupUpload,
+  validate({ body: z.object({ password: z.string().min(1, 'Enter your password').max(200), passphrase: z.string().max(500).optional() }) }),
+  async (req, res) => {
+    req.keepUpload = true;
+    try {
+      const account = await db.queryOne('SELECT password_hash FROM users WHERE id = ?', [req.user.id]);
+      if (!account || !(await bcrypt.compare(req.body.password, account.password_hash))) {
+        await auditService.record(req.ctx, { action: 'backup.restore_refused', entityType: 'backup', description: 'Refused to restore a backup: wrong password' });
+        throw ApiError.validation([{ field: 'password', message: 'Password is incorrect' }]);
+      }
+      const result = await backupService.restoreUpload(req.file.path, { passphrase: req.body.passphrase || '', ctx: req.ctx, originalName: req.file.originalname, releaseRequest: req.releaseRestoreGate });
+      sendSuccess(res, result, 'Backup restored. Everyone has been signed out: sign in with an account from the restored data.');
+    } finally {
+      fs.rm(req.file.path, { force: true }, () => {});
+    }
+  },
+);
 backupRouter.get('/:id/download', validate({ params: idParam }), async (req, res) => {
   const file = await backupService.downloadInfo(req.params.id, req.ctx);
   res.setHeader('Cache-Control', 'no-store');

@@ -226,9 +226,10 @@ async function checkServiceRules(checked, ctx, decimals) {
     }
     // Product cost: the service's usual products, when its rule deducts them.
     const recipe = recipes.get(d.item.serviceId) || [];
-    const estimate = rule && deductsProducts(rule.config)
-      ? round(recipe.reduce((sum, p) => sum.plus(p.cost), D(0)).times(d.quantity), decimals)
-      : D(0);
+    const deducts = rule && deductsProducts(rule.config);
+    const estimate = deducts ? round(recipe.reduce((sum, p) => sum.plus(p.cost), D(0)).times(d.quantity), decimals) : D(0);
+    // What those products cost the salon, for cost of goods.
+    const purchaseEstimate = deducts ? round(recipe.reduce((sum, p) => sum.plus(p.purchaseCost), D(0)).times(d.quantity), decimals) : D(0);
     try {
       const split = calculateServiceFinancials({
         price: d.amount, productCost: estimate, staffCount: d.employeeIds.length, rule: rule?.config, generalRates: rates, serviceName: d.item.name, decimals,
@@ -239,6 +240,7 @@ async function checkServiceRules(checked, ctx, decimals) {
         continue;
       }
       d.productCost = toNumber(estimate, decimals);
+      d.purchaseCost = toNumber(purchaseEstimate, decimals);
       row.display.split = {
         method: split.method, band: split.band?.label || null, productCost: toNumber(split.productCost, decimals), operations: toNumber(split.operations, decimals),
         staffPool: toNumber(split.staffPool, decimals), salonProfit: toNumber(split.salonProfit, decimals),
@@ -477,13 +479,13 @@ async function saveSales(analysis, ctx) {
         };
         if (d.item.type === 'service') {
           const estimate = D(d.productCost || 0);
-          line.usage = { lines: [], total: estimate, basis: estimate.greaterThan(0) ? 'recipe_estimate' : 'none' };
+          line.usage = { lines: [], total: estimate, purchaseCost: D(d.purchaseCost || 0), basis: estimate.greaterThan(0) ? 'recipe_estimate' : 'none' };
           line.rule = rules.get(d.item.serviceId);
           line.costing = serviceFinance.costLine({ line, tax: { mode: 'none', rate: 0 }, decimals, rates, field: `rows.${r.rowNumber}` });
         }
         return line;
       });
-      const cost = lines.reduce((sum, l) => sum.plus(l.type === 'service' ? l.usage.total : D(l.unitCost).times(l.quantity)), D(0));
+      const cost = lines.reduce((sum, l) => sum.plus(l.type === 'service' ? l.usage.purchaseCost : D(l.unitCost).times(l.quantity)), D(0));
       const numbers = await nextDocumentNumbers(conn);
       const notes = [
         `Imported from ${analysis.fileName}${head.receipt ? ` (receipt ${head.receipt})` : ''}`,

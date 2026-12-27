@@ -8,7 +8,7 @@ const { splitEvenly } = require('./pricing');
  * Pure functions, no database access (tests/costing.test.js).
  *
  *   price                  what the customer was charged for the service
- * − product cost           actual products used × the salon's recorded cost
+ * − product cost           actual products used × their selling price
  * = amount after products
  * − operations             operationsRate % of the amount after products
  * = distributable amount

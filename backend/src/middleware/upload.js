@@ -186,4 +186,31 @@ function spreadsheetUpload(field = 'file') {
   };
 }
 
-module.exports = { singleUpload, spreadsheetUpload, removeUploadedFile, resolveUploadedFile, PRIVATE_FOLDERS };
+/**
+ * A backup file to restore (field "file"): written to a private folder inside
+ * BACKUP_DIR (never served), deleted when the response ends, or by the route
+ * once it has started using it (`req.keepUpload`). Its content is
+ * checked by backupService.restoreUpload, not its name: browsers rename
+ * downloads ("…(1).sql.gz"). Not virus-scanned: it is read as SQL text only.
+ */
+const RESTORE_MAX_MB = 200;
+function backupUpload(req, res, next) {
+  const dir = path.join(config.paths.backups, 'incoming');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const upload = multer({
+    storage: multer.diskStorage({ destination: dir, filename: (_req, _file, cb) => cb(null, `${crypto.randomUUID()}.upload`) }),
+    limits: { fileSize: RESTORE_MAX_MB * 1024 * 1024, files: 1, fields: 5 },
+  }).single('file');
+  upload(req, res, (error) => {
+    // A dropped connection must not delete the file under a restore that is still reading it.
+    if (req.file) res.on('close', () => !req.keepUpload && fs.rm(req.file.path, { force: true }, () => {}));
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+      return next(ApiError.validation([{ field: 'file', message: `The backup file is too large (the limit is ${RESTORE_MAX_MB} MB).` }]));
+    }
+    if (error) return next(error);
+    if (!req.file) return next(ApiError.validation([{ field: 'file', message: 'Choose the backup file to restore' }]));
+    return next();
+  });
+}
+
+module.exports = { singleUpload, spreadsheetUpload, backupUpload, removeUploadedFile, resolveUploadedFile, PRIVATE_FOLDERS };

@@ -13,6 +13,7 @@ async function connect({ withDatabase = true } = {}) {
     port: config.db.port,
     user: config.db.user,
     password: config.db.password,
+    allowPublicKeyRetrieval: config.db.allowPublicKeyRetrieval,
     database: withDatabase ? config.db.database : undefined,
     multipleStatements: true,
     timezone: 'Z',

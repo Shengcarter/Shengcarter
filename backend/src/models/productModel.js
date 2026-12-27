@@ -2,7 +2,7 @@
 
 const db = require('../config/database');
 const { camelizeRow, camelizeRows } = require('../utils/case');
-const { getPaging, getSort, paginate } = require('../utils/pagination');
+const { getPaging, getSort, paginate, PRODUCT_LIST_MAX } = require('../utils/pagination');
 const { contains, startsWith } = require('../utils/sql');
 
 /** Data access for products (stock is per branch: each row belongs to one branch). */
@@ -61,7 +61,7 @@ async function list(filters) {
     from: `${JOINS} WHERE ${where.join(' AND ')}`,
     params,
     orderBy: `${getSort(filters.sortBy, filters.sortOrder || 'asc', SORTS, 'name')}, p.id`,
-    paging: getPaging(filters),
+    paging: getPaging(filters, PRODUCT_LIST_MAX),
   });
   return { ...result, rows: camelizeRows(result.rows, ['is_low_stock']) };
 }

@@ -14,7 +14,7 @@ async function waitForDatabase(timeoutMs = 120_000) {
   const started = Date.now();
   for (;;) {
     try {
-      const conn = await mysql.createConnection({ host: config.db.host, port: config.db.port, user: config.db.user, password: config.db.password });
+      const conn = await mysql.createConnection({ host: config.db.host, port: config.db.port, user: config.db.user, password: config.db.password, allowPublicKeyRetrieval: config.db.allowPublicKeyRetrieval });
       await conn.end();
       return;
     } catch (error) {
@@ -28,6 +28,8 @@ async function waitForDatabase(timeoutMs = 120_000) {
 (async () => {
   try {
     await waitForDatabase();
+    // A restore cut off by a stop or crash is undone before anything else touches the database.
+    await require('../src/services/backupService').recoverInterruptedRestore();
     await require('./migrate')();
     await require('./seed')();
   } catch (error) {
