@@ -117,6 +117,8 @@ function RestoreCard() {
   const restore = async () => {
     setBusy(true);
     setErrors({});
+    // An error left from an earlier attempt would look like this restore failing.
+    toast.dismiss();
     setProgress(0);
     const form = new FormData();
     form.append('file', file);
