@@ -43,15 +43,25 @@ function ExpenseForm({ open, onClose, expense }) {
 
   const onSubmit = handleSubmit(async (values) => {
     const body = { ...values, categoryId: Number(values.categoryId), amount: Number(values.amount), vendor: values.vendor || null, reference: values.reference || null };
+    let res;
     try {
-      const res = expense ? await http.patch(`/expenses/${expense.id}`, body) : await http.post('/expenses', body);
-      if (file) await http.upload(`/expenses/${res.data.id}/attachment`, 'attachment', file);
-      toast.success(res.message);
-      qc.invalidateQueries({ queryKey: ['expenses'] });
-      onClose();
+      res = expense ? await http.patch(`/expenses/${expense.id}`, body) : await http.post('/expenses', body);
     } catch (e) {
       if (!applyServerErrors(e, setError)) toast.error(e.errors?.[0]?.message || e.message);
+      return;
     }
+    // The expense is saved from here on: always close the form, or pressing the button again would record it twice.
+    try {
+      if (file) await http.upload(`/expenses/${res.data.id}/attachment`, 'attachment', file);
+      toast.success(res.message);
+    } catch (e) {
+      toast.error('The expense was saved, but the receipt was not attached', {
+        description: `${(e.errors?.[0]?.message || e.message).replace(/\.?$/, '.')} To attach another file, edit the expense.`,
+        duration: 15_000,
+      });
+    }
+    qc.invalidateQueries({ queryKey: ['expenses'] });
+    onClose();
   });
 
   return (
