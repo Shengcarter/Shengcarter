@@ -18,6 +18,7 @@ const pool = mysql.createPool({
   port: config.db.port,
   user: config.db.user,
   password: config.db.password,
+  allowPublicKeyRetrieval: config.db.allowPublicKeyRetrieval,
   database: config.db.database,
   connectionLimit: config.db.connectionLimit,
   waitForConnections: true,

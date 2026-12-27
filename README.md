@@ -152,6 +152,7 @@ All configuration lives in one `.env` file in the project root (copy [`.env.exam
 | `COOKIE_SECURE` | `true` only when the site uses HTTPS | `false` |
 | `DATABASE_HOST` / `_PORT` / `_NAME` / `_USER` / `_PASSWORD` | MySQL connection | `127.0.0.1` / `3306` / – |
 | `DATABASE_CONNECTION_LIMIT` | Connection pool size | `10` |
+| `DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL` | `true` only when MySQL is on another computer in a private network and the connection is refused with "needs the server's RSA public key". Not needed for `127.0.0.1` / `localhost`; Docker sets it itself | `false` |
 | `JWT_SECRET` | **Required.** Random string, 32+ characters (setup scripts generate one) | – |
 | `APP_ENCRYPTION_KEY` | Optional key for integration secrets saved in Settings (defaults to one derived from `JWT_SECRET`) | – |
 | `JWT_ACCESS_EXPIRES_IN`, `REFRESH_TOKEN_DAYS`, `SESSION_HOURS` | Session lifetimes | `15m`, `30`, `12` |

@@ -65,6 +65,7 @@ const envSchema = z.object({
   DATABASE_USER: str('root'),
   DATABASE_PASSWORD: str(''),
   DATABASE_CONNECTION_LIMIT: int(10),
+  DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL: bool(false),
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters long'),
   APP_ENCRYPTION_KEY: str(''),
@@ -162,6 +163,10 @@ const config = Object.freeze({
     user: env.DATABASE_USER,
     password: env.DATABASE_PASSWORD,
     connectionLimit: env.DATABASE_CONNECTION_LIMIT,
+    // MySQL 8's default sign-in sends the password encrypted with a key the server hands over. Without TLS that key
+    // could be swapped on the way, so it is only fetched from this machine, or where DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL
+    // says the network is private (Docker's own network).
+    allowPublicKeyRetrieval: env.DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL || ['localhost', '127.0.0.1', '::1'].includes(env.DATABASE_HOST),
   },
   auth: {
     jwtSecret: env.JWT_SECRET,
