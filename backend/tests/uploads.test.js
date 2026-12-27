@@ -62,6 +62,8 @@ describe('upload security', () => {
 
   afterEach(() => Object.assign(scanner, original));
 
+  const checklist = async () => (await admin.get('/settings/security-check')).body.data.checks.find((c) => c.id === 'virus_scan');
+
   test('expense receipts are private: not at a public address, only through the API for people who see expenses', async () => {
     const res = await attach(expenseId, pdf());
     expect(res.status).toBe(200);
@@ -96,6 +98,7 @@ describe('upload security', () => {
       expect(log.metadata).toMatchObject({ signature: 'Zola.Test.Marker', fileName: 'receipt.pdf' });
 
       expect((await attach(expenseId, pdf('clean'))).status).toBe(200);
+      expect((await checklist()).status).toBe('ok');
 
       // Spreadsheet imports are scanned too.
       const csv = await request(await getApp()).post('/api/imports/customers/preview').set('Authorization', `Bearer ${admin.token}`)
@@ -112,10 +115,12 @@ describe('upload security', () => {
     await new Promise((resolve) => closed.close(resolve)); // nothing listens there now
     Object.assign(scanner, { host: '127.0.0.1', port, timeoutMs: 2000, required: false });
     expect((await attach(expenseId, pdf('optional'))).status).toBe(200);
+    expect(await checklist()).toMatchObject({ status: 'fail', detail: expect.stringContaining('accepted without a scan') });
     Object.assign(scanner, { required: true });
     const refused = await attach(expenseId, pdf('required'));
     expect(refused.status).toBe(503);
     expect(refused.body.code).toBe('SCANNER_UNAVAILABLE');
+    expect(await checklist()).toMatchObject({ status: 'fail', detail: expect.stringContaining('refused') });
   });
 
   test('a file whose content does not match its type is refused', async () => {

@@ -3,6 +3,7 @@
 const config = require('../config');
 const db = require('../config/database');
 const settings = require('./settingsService');
+const scanner = require('./malwareScanner');
 
 /**
  * A plain-language checklist of how this installation is protected, shown to
@@ -69,6 +70,13 @@ function configurationChecks() {
 
 async function check() {
   const checks = configurationChecks();
+  // Ask the scanner itself: being configured does not mean it is running.
+  if (scanner.isEnabled() && (await scanner.scan(Buffer.from('test'))).status !== 'clean') {
+    Object.assign(checks.find((c) => c.id === 'virus_scan'), {
+      status: 'fail',
+      detail: `The virus scanner is not answering, so uploads are ${scanner.isRequired() ? 'refused' : 'accepted without a scan'} until it is back. Check that ClamAV is running.`,
+    });
+  }
   const policy = settings.get('security.two_factor_required') || 'none';
   const [admins] = await Promise.all([
     db.queryOne(
