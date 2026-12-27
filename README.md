@@ -282,6 +282,8 @@ Three containers — **mysql** (MySQL 8.4 with a persistent volume), **backend**
 cp .env.example .env
 #   set DATABASE_PASSWORD, MYSQL_ROOT_PASSWORD, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
 #   (or run: node scripts/configure-env.js to generate the secrets)
+#   set APP_URL to the address people type, e.g. http://192.168.1.10 (add :port unless HTTP_PORT is 80);
+#   QR codes and password-reset links use it
 docker compose up -d --build
 ```
 
@@ -293,7 +295,7 @@ Open <http://localhost> (or `http://<server-ip>` on the LAN; change the publishe
 | Update after new code | `docker compose up -d --build` (migrations run automatically) |
 | Backup now | `docker compose exec backend npm run backup` |
 | Copy backups out | `docker compose cp backend:/app/backend/storage/backups ./backups` |
-| Restore | `docker compose cp ./file.sql.gz backend:/tmp/ && docker compose exec backend npm run restore -- /tmp/file.sql.gz --yes` |
+| Restore | *Settings → Backups → Restore a backup*, or `docker compose cp ./file.sql.gz backend:/tmp/ && docker compose exec -u root backend chown zola /tmp/file.sql.gz && docker compose exec backend npm run restore -- /tmp/file.sql.gz --yes` |
 | Stop (data is kept) | `docker compose down` |
 
 Data lives in the named volumes `mysql-data`, `uploads` and `backups`, which survive rebuilds and restarts (`docker compose down -v` deletes them — only do that on purpose). The backend container runs as an unprivileged user; files: [`docker-compose.yml`](docker-compose.yml), [`docker/`](docker).
@@ -321,7 +323,7 @@ A restore replaces **all** current data with the backup's data, including user a
 
 **From the server:**
 
-1. Stop the system (close the `start.bat` window, `pm2 stop zola-stylish`, or `docker compose stop backend`).
+1. Stop the system (close the `start.bat` window or `pm2 stop zola-stylish`). Docker: leave it running and use the *Restore* command in [section 11](#11-docker-deployment) instead of these steps.
 2. Make a fresh backup first if you might need the current data.
 3. Restore:
    - **Windows:** double-click **`restore.bat`**, type (or drag in) the backup file name and confirm by typing `restore`.

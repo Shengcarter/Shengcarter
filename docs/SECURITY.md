@@ -139,7 +139,7 @@ Then record what happened, when it was rotated and what the logs show.
 **In the browser (Super Admin):** *Settings → Backups → Choose backup file…*, enter your password (and the backup encryption key if the file was encrypted with a different key from this installation's), type `RESTORE`. An older backup is brought up to date by the migrations, exactly as an update does. Then everyone signs in again with an account from the backup. Two-step sign-in set up on another installation (different `APP_ENCRYPTION_KEY`/`JWT_SECRET`) needs a recovery code or a reset. Run only one API process while restoring.
 
 **On the server:**
-1. Stop the application (`pm2 stop zola-stylish` / `sudo systemctl stop zola-stylish` / `docker compose stop backend`).
+1. Stop the application (`pm2 stop zola-stylish` / `sudo systemctl stop zola-stylish`). Docker: leave it running and use the *Restore* command in [README → Docker deployment](../README.md#11-docker-deployment) instead of steps 3 and 4.
 2. Make one more backup of the current database if there is anything you may still need from it.
 3. Put the backup file in `backend/storage/backups` (or give its full path). For an encrypted file (`.sql.gz.enc`), `BACKUP_ENCRYPTION_KEY` in `.env` must be the key it was made with.
 4. Run `cd backend && npm run restore -- <file name>` (Windows: double-click `restore.bat`) and type `restore` to confirm. An encrypted file is checked in full first; nothing is changed if it fails.

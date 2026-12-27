@@ -325,6 +325,7 @@ The Docker setup runs three containers — `mysql` (MySQL 8.4), `backend` (API, 
 cp .env.example .env
 node scripts/configure-env.js       # optional: generates JWT_SECRET and MYSQL_ROOT_PASSWORD
 nano .env                           # DATABASE_PASSWORD, MYSQL_ROOT_PASSWORD, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
+                                    # APP_URL: the address people type, e.g. http://192.168.1.10 (add :port unless HTTP_PORT is 80)
 docker compose up -d --build
 docker compose ps                   # all three "healthy"
 ```
@@ -340,6 +341,7 @@ Run Nginx (or Caddy, Traefik) on the host for TLS and publish the stack only on 
 HTTP_PORT=127.0.0.1:8080
 DOCKER_PROXY_HOPS=2          # host Nginx + the frontend container
 COOKIE_SECURE=true
+FORCE_HTTPS=true
 APP_URL=https://salon.example.com
 ```
 
