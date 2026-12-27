@@ -4,6 +4,7 @@ const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { contains } = require('../utils/sql');
+const { slugify } = require('../utils/format');
 const audit = require('./auditService');
 const serviceFinance = require('./serviceFinanceService');
 const serviceRules = require('./serviceRuleService');
@@ -14,7 +15,6 @@ const { GENERAL_RULE, normalizeRule } = require('./financialRules');
  * perform each service (employee_services). Services are shared by all
  * branches; staff assignments decide where they can be booked.
  */
-const slugify = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 
 // ---- Categories -----------------------------------------------------------------
 async function listCategories({ includeInactive = true } = {}) {
@@ -63,7 +63,7 @@ async function deleteCategory(id, ctx) {
 }
 
 // ---- Services -------------------------------------------------------------------
-const SERVICE_COLUMNS = `s.id, s.category_id, s.name, s.description, s.price, s.max_price, s.duration_minutes, s.commission_rate,
+const SERVICE_COLUMNS = `s.id, s.category_id, s.name, s.description, s.price, s.max_price, s.duration_minutes,
   s.is_active, s.is_demo, s.created_at, s.updated_at, c.name AS category_name`;
 
 async function attachEmployees(services, ctx) {
@@ -173,7 +173,7 @@ async function saveService(id, data, ctx) {
       const maxPrice = data.maxPrice !== undefined ? data.maxPrice : existing.max_price;
       assertPriceRange(price, maxPrice);
       await db.query(
-        `UPDATE services SET category_id = ?, name = ?, description = ?, price = ?, max_price = ?, duration_minutes = ?, commission_rate = ?, is_active = ?
+        `UPDATE services SET category_id = ?, name = ?, description = ?, price = ?, max_price = ?, duration_minutes = ?, is_active = ?
          WHERE id = ?`,
         [
           data.categoryId ?? existing.category_id,
@@ -182,7 +182,6 @@ async function saveService(id, data, ctx) {
           price,
           maxPrice,
           data.durationMinutes ?? existing.duration_minutes,
-          data.commissionRate !== undefined ? data.commissionRate : existing.commission_rate,
           data.isActive !== undefined ? Number(data.isActive) : existing.is_active,
           id,
         ],
@@ -199,9 +198,9 @@ async function saveService(id, data, ctx) {
     } else {
       assertPriceRange(data.price, data.maxPrice ?? null);
       const result = await db.query(
-        `INSERT INTO services (category_id, name, description, price, max_price, duration_minutes, commission_rate, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [data.categoryId, data.name, data.description || null, data.price, data.maxPrice ?? null, data.durationMinutes, data.commissionRate ?? null, data.isActive === false ? 0 : 1],
+        `INSERT INTO services (category_id, name, description, price, max_price, duration_minutes, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [data.categoryId, data.name, data.description || null, data.price, data.maxPrice ?? null, data.durationMinutes, data.isActive === false ? 0 : 1],
         conn,
       );
       targetId = result.insertId;

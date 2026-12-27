@@ -405,10 +405,17 @@ describe('service costing', () => {
   });
 
   test('a refund reverses the staff pay; products used stay used', async () => {
+    const report = async () => (await inBranch('get', `/reports/profit?from=${today}&to=${today}`)).body.data;
+    const before = (await report()).summary;
     const res = await sell([braidsLine([{ productId: hair.id, quantity: 2 }])]);
     const hairAfterSale = await stock(hair.id);
     expect((await inBranch('post', `/sales/${res.body.data.id}/refund`, { reason: 'Customer unhappy' })).status).toBe(200);
     expect(await stock(hair.id)).toBe(hairAfterSale);
+    // The money went back, the two packs (5,000 each) did not: they stay a cost, in the totals and in the chart.
+    const { summary, series } = await report();
+    expect([summary.netSales, summary.cogs]).toEqual([before.netSales, before.cogs + 10000]);
+    expect(series.reduce((sum, p) => sum + p.net, 0)).toBe(summary.netSales);
+    expect(series.reduce((sum, p) => sum + p.cogs, 0)).toBe(summary.cogs);
     const rows = await db.query('SELECT status FROM commissions WHERE sale_id = ?', [res.body.data.id]);
     expect(rows.every((r) => r.status === 'reversed')).toBe(true);
     expect((await inBranch('patch', `/sales/${res.body.data.id}/items/${res.body.data.items[0].id}/costing`, { consumption: [], reason: 'x' })).status).toBe(400);

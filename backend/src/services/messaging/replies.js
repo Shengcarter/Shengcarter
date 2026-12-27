@@ -11,7 +11,7 @@ const messaging = require('./index');
 /**
  * Customer replies to WhatsApp booking confirmations and reminders.
  *
- *   YES, OK, SAWA, NDIYO, 👍           → appointment confirmed
+ *   YES, OK, SAWA, NO PROBLEM, 👍      → appointment confirmed
  *   LATE 15, NITACHELEWA DAKIKA 20     → running late (minutes kept); staff alerted
  *   CANCEL, NO, SITAKUJA               → wants to cancel or change; staff alerted to call
  *   STOP, ACHA                         → no more automatic messages
@@ -48,6 +48,7 @@ const NOT_LATE = /\b(won't|wont|will not|not going to) be late\b|\bsitachelewa\b
 const LATE = /\b(late|delay|delayed|running behind|traffic|stuck|chelewa|nitachelewa|nimechelewa|nachelewa|kuchelewa|foleni)\b/;
 const CANCEL = /\b(cancel|cancelled|canceled|reschedule|postpone|another day|can'?t make it|cannot make it|can'?t come|cannot come|won'?t come|won'?t make it|not coming|sitakuja|sitaweza|siwezi kuja|ghairi|ahirisha|badilisha)\b/;
 const NO = /^(no|nope|hapana|siwezi)\b/;
+const NO_PROBLEM = /^(no (problems?|worries)|hapana shida|hakuna shida)\b/;
 const YES = /^(yes|yeah|yep|yup|y|ok|okay|k|sure|confirm|confirmed|i confirm|i will come|i'll come|i'll be there|see you|ndiyo|ndio|naam|sawa|poa|safi|nitakuja|nakuja|nitafika|nipo|thibitisha|nimethibitisha)\b/;
 const THUMBS_UP = /^\s*(👍|✅|👌|🙏)/u;
 
@@ -71,8 +72,8 @@ function classifyReply(text) {
   const t = words(text);
   if (STOP.test(t)) return { intent: 'stop', minutes: null };
   if (LATE.test(t) && !NOT_LATE.test(t)) return { intent: 'late', minutes: delayMinutes(t) };
-  if (CANCEL.test(t) || NO.test(t)) return { intent: 'cancel_request', minutes: null };
-  if (YES.test(t) || NOT_LATE.test(t) || THUMBS_UP.test(String(text || ''))) return { intent: 'confirmed', minutes: null };
+  if (CANCEL.test(t) || (NO.test(t) && !NO_PROBLEM.test(t))) return { intent: 'cancel_request', minutes: null };
+  if (YES.test(t) || NO_PROBLEM.test(t) || NOT_LATE.test(t) || THUMBS_UP.test(String(text || ''))) return { intent: 'confirmed', minutes: null };
   return { intent: 'message', minutes: null };
 }
 
@@ -85,7 +86,7 @@ function describeDelay(minutes) {
 // ---- Finding the appointment -----------------------------------------------------------------
 
 const APPOINTMENT_COLUMNS = `a.id, a.code, a.branch_id, a.start_time, a.status,
-  e.full_name AS employee_name, e.user_id AS employee_user_id`;
+  e.full_name AS employee_name`;
 
 async function findAppointment(customerId, contextRef) {
   if (contextRef) {
@@ -110,20 +111,21 @@ async function findAppointment(customerId, contextRef) {
 
 // ---- Staff alerts ------------------------------------------------------------------------------
 
-/** The front desk (appointments.update in the branch), plus the stylist when they would not see it otherwise. */
-async function alertStaff({ branchId, stylistUserId }, notification) {
+/** The front desk (appointments.update in the branch), plus everyone doing the appointment who would not see it otherwise. */
+async function alertStaff({ branchId, appointmentId }, notification) {
   await notificationService.notifyByPermission({ permission: 'appointments.update', branchId, ...notification });
-  if (!stylistUserId) return;
-  const covered = await db.queryOne(
-    `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-     LEFT JOIN role_permissions rp ON rp.role_id = r.id
-     LEFT JOIN permissions p ON p.id = rp.permission_id AND p.code = 'appointments.update'
-     WHERE u.id = ? AND u.is_active = 1 AND (r.slug = 'super_admin' OR (p.id IS NOT NULL AND (u.branch_id = ? OR u.branch_id IS NULL)))
-     LIMIT 1`,
-    [stylistUserId, branchId],
+  if (!appointmentId) return;
+  const team = await db.query(
+    `SELECT u.id FROM appointment_staff ast JOIN employees e ON e.id = ast.employee_id
+     JOIN users u ON u.id = e.user_id JOIN roles r ON r.id = u.role_id
+     WHERE ast.appointment_id = ? AND u.is_active = 1 AND r.slug <> 'super_admin'
+       AND NOT ((u.branch_id = ? OR u.branch_id IS NULL) AND EXISTS (
+         SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+         WHERE rp.role_id = r.id AND p.code = 'appointments.update'))`,
+    [appointmentId, branchId],
   );
-  if (!covered) {
-    await notificationService.notifyUser(stylistUserId, { ...notification, branchId }).catch((err) => logger.error({ err }, 'Failed to notify stylist'));
+  for (const { id } of team) {
+    await notificationService.notifyUser(id, { ...notification, branchId }).catch((err) => logger.error({ err }, 'Failed to notify stylist'));
   }
 }
 
@@ -226,7 +228,7 @@ async function handleIncoming({ provider, from, text, providerRef = null, contex
 
   // Alerts for the people who need to act (after the reply is saved).
   const name = customer?.full_name || phone;
-  const target = { branchId, stylistUserId: appointment?.employee_user_id ?? null };
+  const target = { branchId, appointmentId: appointment?.id };
   const link = appointment ? `/appointments?appointment=${appointment.id}` : customer ? `/customers/${customer.id}` : '/notifications?tab=messages';
   try {
     if (outcome === 'late') {
@@ -242,7 +244,7 @@ async function handleIncoming({ provider, from, text, providerRef = null, contex
         message: `${name} replied about ${appointment.code} on ${when.date} at ${when.time}: ${quote(body)}. Please call ${customer.phone}.`,
       });
     } else if (outcome === 'message') {
-      await alertStaff({ ...target, stylistUserId: null }, {
+      await alertStaff({ branchId }, {
         type: 'customer.whatsapp_message', category: 'customer', link,
         title: `WhatsApp message from ${name}`,
         message: `${quote(body)}${appointment ? ` — about ${appointment.code} on ${when.date} at ${when.time}` : ''}${customer ? '' : ' (not a registered customer)'}`,

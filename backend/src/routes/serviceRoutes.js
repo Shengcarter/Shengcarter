@@ -34,8 +34,6 @@ const serviceBody = z.object({
   // Set when the price depends on length or complexity: charged between price and maxPrice.
   maxPrice: z.preprocess((v) => (v === '' ? null : v), positiveMoney.nullable().optional()),
   durationMinutes: z.coerce.number().int().min(5, 'At least 5 minutes').max(720, 'At most 12 hours'),
-  // No longer used for pay (staff earn their share of the service split); kept for older clients.
-  commissionRate: z.preprocess((v) => (v === '' ? null : v), z.coerce.number().min(0).max(100).nullable().optional()),
   isActive: z.boolean().optional(),
   employeeIds: z.array(id).max(200).optional(),
   recipe: recipe.optional(),

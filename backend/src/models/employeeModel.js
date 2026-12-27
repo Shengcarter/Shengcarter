@@ -7,7 +7,7 @@ const { contains, startsWith } = require('../utils/sql');
 
 /** Data access for employees and their schedules / service assignments. */
 const COLUMNS = `e.id, e.code, e.branch_id, e.user_id, e.full_name, e.photo, e.phone, e.email, e.address, e.job_title,
-  e.employment_date, e.commission_rate, e.status, e.is_bookable, e.calendar_color, e.notes, e.is_demo,
+  e.employment_date, e.status, e.is_bookable, e.calendar_color, e.notes, e.is_demo,
   e.created_at, e.updated_at, b.name AS branch_name, u.email AS user_email, r.name AS user_role`;
 
 const JOINS = `FROM employees e
@@ -52,7 +52,7 @@ async function findById(id, conn) {
 /** Lightweight list for dropdowns and the booking calendar. */
 async function options(branchId, { bookableOnly = false, includeInactive = false } = {}) {
   const rows = await db.query(
-    `SELECT e.id, e.code, e.full_name, e.job_title, e.calendar_color, e.is_bookable, e.status, e.photo, e.user_id, e.commission_rate
+    `SELECT e.id, e.code, e.full_name, e.job_title, e.calendar_color, e.is_bookable, e.status, e.photo, e.user_id
      FROM employees e
      WHERE e.branch_id = ? ${includeInactive ? "AND e.status <> 'terminated'" : "AND e.status = 'active'"} ${bookableOnly ? 'AND e.is_bookable = 1' : ''}
      ORDER BY e.full_name`,
@@ -71,7 +71,6 @@ const WRITABLE = {
   address: 'address',
   jobTitle: 'job_title',
   employmentDate: 'employment_date',
-  commissionRate: 'commission_rate',
   status: 'status',
   isBookable: 'is_bookable',
   calendarColor: 'calendar_color',

@@ -29,8 +29,6 @@ const { splitEvenly } = require('./pricing');
  * flagged so an authorised person reviews it.
  */
 
-const SPLIT_RULES = ['equal'];
-
 /** Validate the configured percentages: staff + salon must be 100% of what is left after operations. */
 function validateRates({ operations, employee, profit }) {
   for (const [name, value] of Object.entries({ operations, employee, profit })) {
@@ -69,12 +67,10 @@ function productCost(items, decimals = 0) {
  * @param {number|string} args.productCost  total cost of the products used
  * @param {{ operations, employee, profit }} args.rates  percentages
  * @param {number} args.staffCount          people who performed the service
- * @param {string} [args.rule='equal']      how the staff pool is shared
  * @param {number} [args.decimals=0]        currency precision
  */
-function splitService({ price, productCost: cost, rates, staffCount, rule = 'equal', decimals = 0 }) {
+function splitService({ price, productCost: cost, rates, staffCount, decimals = 0 }) {
   validateRates(rates);
-  if (!SPLIT_RULES.includes(rule)) throw new RangeError(`Unknown staff split rule: ${rule}`);
   const r = (v) => round(v, decimals);
   const servicePrice = r(price);
   const products = r(cost);
@@ -108,10 +104,9 @@ function splitService({ price, productCost: cost, rates, staffCount, rule = 'equ
     salonProfit,
     staffShares: shares,
     rates: { operations: Number(rates.operations), employee: Number(rates.employee), profit: Number(rates.profit) },
-    rule,
     marginStatus,
     needsReview: marginStatus !== 'positive',
   };
 }
 
-module.exports = { SPLIT_RULES, validateRates, productCost, splitService };
+module.exports = { validateRates, productCost, splitService };

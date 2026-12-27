@@ -4,6 +4,7 @@ const db = require('../config/database');
 const ApiError = require('../utils/ApiError');
 const { camelizeRow, camelizeRows } = require('../utils/case');
 const { getPaging, paginate } = require('../utils/pagination');
+const { slugify } = require('../utils/format');
 const { D, toNumber } = require('../utils/money');
 const productModel = require('../models/productModel');
 const notificationService = require('./notificationService');
@@ -287,7 +288,6 @@ async function valuation(ctx) {
 }
 
 // ---- Product categories -----------------------------------------------------------------
-const slugify = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 
 async function listCategories() {
   return camelizeRows(

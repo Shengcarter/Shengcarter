@@ -94,6 +94,15 @@ describe('appointments and conflict prevention', () => {
     expect(rebooked.status).toBe(201);
   });
 
+  test('two status changes at the same moment: one is saved, the other person is told', async () => {
+    const booked = (await admin.post('/appointments', { customerId: customerB, employeeId: employee, serviceIds: [service], startTime: at(shift(240)) })).body.data;
+    const cancel = (reason) => admin.post(`/appointments/${booked.id}/status`, { status: 'cancelled', reason });
+    const results = await Promise.all([cancel('First'), cancel('Second')]);
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+    const log = await db.queryOne("SELECT COUNT(*) AS n FROM activity_logs WHERE action = 'appointment.cancelled' AND entity_id = ?", [booked.id]);
+    expect(Number(log.n)).toBe(1);
+  });
+
   test('calendar returns the booked appointments for the day', async () => {
     const res = await admin.get(`/appointments/calendar?from=${day.date}&to=${day.date}&employeeId=${employee}`);
     expect(res.status).toBe(200);

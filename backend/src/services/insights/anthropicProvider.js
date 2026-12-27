@@ -6,11 +6,11 @@ const { z } = require('zod');
 /**
  * Optional AI narrative for business insights, using the Claude API.
  *
- * Enabled with AI_PROVIDER=anthropic and AI_API_KEY in .env (AI_MODEL
- * overrides the default model). Only aggregated business figures are sent —
- * never customer names, phone numbers or other personal data. Any error,
- * refusal or invalid answer makes the caller fall back to the built-in
- * rule-based summary, so insights keep working offline.
+ * Enabled in Settings → Integrations, or with AI_PROVIDER=anthropic and
+ * AI_API_KEY in .env (AI_MODEL overrides the default model). Only aggregated
+ * business figures are sent — never customer names, phone numbers or other
+ * personal data. Any error, refusal or invalid answer makes the caller fall
+ * back to the built-in rule-based summary, so insights keep working offline.
  */
 const DEFAULT_MODEL = 'claude-opus-5';
 

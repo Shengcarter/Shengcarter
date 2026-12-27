@@ -81,13 +81,9 @@ async function update(id, data, ctx) {
   await db.withTransaction(async (conn) => {
     await employeeModel.update(id, prepare(data), conn);
     if (data.serviceIds) await employeeModel.replaceServices(id, [...new Set(data.serviceIds)], conn);
-    const commissionChanged = data.commissionRate !== undefined && Number(data.commissionRate) !== Number(existing.commissionRate);
     await audit.record(ctx, {
       action: 'employee.updated', entityType: 'employee', entityId: id, description: `Updated employee ${existing.fullName}`,
-      metadata: {
-        fields: Object.keys(data),
-        ...(commissionChanged ? { commissionRate: { from: existing.commissionRate, to: data.commissionRate } } : {}),
-      },
+      metadata: { fields: Object.keys(data) },
     }, conn);
   });
   return getProfile(id, ctx);

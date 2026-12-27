@@ -153,7 +153,7 @@ Staff are paid by commission only; employees have no salary field.
 | GET | `/sales/:id/document?format=a4\|thermal&download=1` | `sales.view` or `pos.create` (PDF) |
 | GET | `/sales/appointment/:id` | `pos.create` — cart for an appointment |
 | POST | `/sales/:id/payments` `{ method, amount, reference? }` | `pos.create` — settle a balance |
-| POST | `/sales/:id/refund` `{ reason }` | `pos.refund` |
+| POST | `/sales/:id/refund` `{ reason }` — if commission for the sale was already paid out, people with `payroll.manage` also get `commissionNotice`: whose pay to deduct, and how much | `pos.refund` |
 | POST | `/sales/:id/void` `{ reason }` — cancel a sale recorded by mistake (see below) | `sales.void` |
 | PATCH | `/sales/:id/date` `{ soldDate, soldTime?, reason }` — move a sale to its correct business date | `sales.edit_history` |
 | PATCH | `/sales/:id/items/:itemId/costing` `{ price?, employeeIds?, consumption?: [{ productId, quantity, unitCost? }], reason }` — correct a completed service (a sale from a previous day also needs `sales.edit_history`) | `sales.correct` |

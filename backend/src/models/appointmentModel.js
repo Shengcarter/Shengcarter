@@ -131,8 +131,8 @@ async function findById(id, conn) {
   );
   if (!row) return null;
   const services = await db.query(
-    `SELECT aps.service_id, aps.service_name, aps.price, aps.duration_minutes, s.commission_rate
-     FROM appointment_services aps JOIN services s ON s.id = aps.service_id
+    `SELECT aps.service_id, aps.service_name, aps.price, aps.duration_minutes
+     FROM appointment_services aps
      WHERE aps.appointment_id = ? ORDER BY aps.sort_order`,
     [id],
     conn,

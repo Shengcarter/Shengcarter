@@ -90,9 +90,9 @@ async function listPayouts(filters, ctx) {
   return { ...result, rows: camelizeRows(result.rows) };
 }
 
-async function getPayout(id, ctx, conn) {
+async function getPayout(id, ctx, conn, { lock = false } = {}) {
   const row = await db.queryOne(
-    'SELECT r.*, e.full_name AS employee_name FROM salary_records r JOIN employees e ON e.id = r.employee_id WHERE r.id = ?',
+    `SELECT r.*, e.full_name AS employee_name FROM salary_records r JOIN employees e ON e.id = r.employee_id WHERE r.id = ?${lock ? ' FOR UPDATE' : ''}`,
     [id],
     conn,
   );
@@ -159,20 +159,23 @@ async function generate({ periodStart, periodEnd, employeeIds }, ctx) {
 }
 
 async function updatePayout(id, data, ctx) {
-  const record = await getPayout(id, ctx);
-  if (record.status !== 'pending') throw ApiError.badRequest('A paid payout cannot be changed');
-  const base = await db.queryOne('SELECT base_salary FROM salary_records WHERE id = ?', [id]);
-  const values = {
-    baseSalary: base.base_salary,
-    commissionAmount: record.commissionAmount,
-    bonus: data.bonus ?? record.bonus,
-    deductions: data.deductions ?? record.deductions,
-  };
-  await db.query(
-    'UPDATE salary_records SET bonus = ?, deductions = ?, net_pay = ?, notes = ? WHERE id = ?',
-    [values.bonus, values.deductions, netPay(values), data.notes !== undefined ? data.notes : record.notes, id],
-  );
-  await audit.record(ctx, { action: 'payroll.updated', entityType: 'salary_record', entityId: id, description: `Updated the commission payout of ${record.employeeName}` });
+  await db.withTransaction(async (conn) => {
+    const record = await getPayout(id, ctx, conn, { lock: true });
+    if (record.status !== 'pending') throw ApiError.badRequest('A paid payout cannot be changed');
+    const base = await db.queryOne('SELECT base_salary FROM salary_records WHERE id = ?', [id], conn);
+    const values = {
+      baseSalary: base.base_salary,
+      commissionAmount: record.commissionAmount,
+      bonus: data.bonus ?? record.bonus,
+      deductions: data.deductions ?? record.deductions,
+    };
+    await db.query(
+      'UPDATE salary_records SET bonus = ?, deductions = ?, net_pay = ?, notes = ? WHERE id = ?',
+      [values.bonus, values.deductions, netPay(values), data.notes !== undefined ? data.notes : record.notes, id],
+      conn,
+    );
+    await audit.record(ctx, { action: 'payroll.updated', entityType: 'salary_record', entityId: id, description: `Updated the commission payout of ${record.employeeName}` }, conn);
+  });
   return getPayout(id, ctx);
 }
 
@@ -213,9 +216,9 @@ async function pay(id, { paymentMethod, paidDate }, ctx) {
 }
 
 async function removePayout(id, ctx) {
-  const record = await getPayout(id, ctx);
-  if (record.status !== 'pending') throw ApiError.badRequest('A paid payout cannot be deleted');
   await db.withTransaction(async (conn) => {
+    const record = await getPayout(id, ctx, conn, { lock: true });
+    if (record.status !== 'pending') throw ApiError.badRequest('A paid payout cannot be deleted');
     await db.query('UPDATE commissions SET salary_record_id = NULL WHERE salary_record_id = ?', [id], conn);
     await db.query('DELETE FROM salary_records WHERE id = ?', [id], conn);
     await audit.record(ctx, { action: 'payroll.deleted', entityType: 'salary_record', entityId: id, description: `Deleted the pending commission payout of ${record.employeeName}` }, conn);

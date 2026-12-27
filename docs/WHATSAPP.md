@@ -106,6 +106,6 @@ Look in **Notifications → Customer messages**: a failed message shows the reas
 | *Number of parameters does not match (132000)* | The message wording was changed after the template was approved. Submit the new text (step 4). |
 | *Message undeliverable (131026)* | Usually the customer's number has no WhatsApp. Call or SMS them instead. |
 | *Error validating access token* | The token expired or was revoked. Create a permanent token (step 2). |
-| Stays *Queued* | The system could not reach WhatsApp (no internet); it retries automatically. |
+| Stays *Queued* | The system could not reach WhatsApp (no internet); it retries automatically for about 2 hours, then marks the message *Failed*. |
 
 Replies not arriving? Check that the callback URL starts with `https://` and opens from outside the salon, that the app secret is saved, and that `messages` is subscribed. The server log records "WhatsApp webhook refused" when a signature or verify token does not match.

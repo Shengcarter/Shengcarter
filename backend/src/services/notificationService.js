@@ -51,7 +51,7 @@ async function notifyByPermission({ permission, branchId = null, dedupeKey = nul
       [permissions, branchId, branchId],
       conn,
     );
-    return insertForUsers(users.map((u) => u.id), {
+    return await insertForUsers(users.map((u) => u.id), {
       ...notification,
       branchId,
       data: dedupeKey ? { ...(notification.data || {}), dedupeKey } : notification.data,

@@ -29,12 +29,12 @@ describe('appointments and services done by several staff', () => {
   beforeAll(async () => {
     admin = await signIn();
     const category = (await db.queryOne('SELECT id FROM service_categories ORDER BY id LIMIT 1')).id;
-    const employee = async (fullName, commissionRate) => (await admin.post('/employees', { fullName, jobTitle: 'Stylist', commissionRate })).body.data.id;
-    A = await employee('Tumaini Teamwork', 40);
-    B = await employee('Upendo Teamwork', 20);
-    C = await employee('Wema Teamwork', 10);
-    braids = (await admin.post('/services', { categoryId: category, name: 'Team Braids', price: 10001, durationMinutes: 60, commissionRate: 30, employeeIds: [A, B] })).body.data.id;
-    wash = (await admin.post('/services', { categoryId: category, name: 'Team Wash', price: 30000, durationMinutes: 30, commissionRate: null, employeeIds: [A, B] })).body.data.id;
+    const employee = async (fullName) => (await admin.post('/employees', { fullName, jobTitle: 'Stylist' })).body.data.id;
+    A = await employee('Tumaini Teamwork');
+    B = await employee('Upendo Teamwork');
+    C = await employee('Wema Teamwork');
+    braids = (await admin.post('/services', { categoryId: category, name: 'Team Braids', price: 10001, durationMinutes: 60, employeeIds: [A, B] })).body.data.id;
+    wash = (await admin.post('/services', { categoryId: category, name: 'Team Wash', price: 30000, durationMinutes: 30, employeeIds: [A, B] })).body.data.id;
     customerId = (await admin.post('/customers', { fullName: 'Team Customer', phone: uniquePhone() })).body.data.id;
     day = await nextWorkingDay(A, 40);
   });
@@ -52,6 +52,11 @@ describe('appointments and services done by several staff', () => {
     const clash = await admin.post('/appointments', { customerId: other, employeeIds: [B], serviceIds: [wash], startTime: at(90) });
     expect(clash.status).toBe(409);
     expect(clash.body.message).toMatch(/^Upendo Teamwork is already booked/);
+
+    // Leave for Upendo that day warns about it too.
+    const leave = await admin.post('/leave', { employeeId: B, leaveType: 'annual', startDate: day.date, endDate: day.date });
+    expect(leave.status).toBe(201);
+    expect(leave.body.data.conflictingAppointments).toBe(1);
 
     const calendar = await admin.get(`/appointments/calendar?from=${day.date}&to=${day.date}&employeeId=${B}`);
     expect(calendar.body.data.map((a) => a.id)).toContain(appt.id);

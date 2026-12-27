@@ -322,20 +322,19 @@ export function IntegrationSettings({ values, all }) {
         <TestMessage channel="whatsapp" placeholder="+255712345678" />
       </Block>
 
-      <Block icon={BrainCircuit} title="AI insights" description="Optional. Without a key, built-in rule-based insights are used (works offline).">
+      <Block icon={BrainCircuit} title="AI insights" description="Optional. Without a key, built-in rule-based insights are used (works offline). Only totals and trends are sent, never customer details.">
         <FieldGrid cols={3}>
           <Select
             label="Provider"
             options={[
               { value: 'rule_based', label: 'Built-in rule-based insights' },
               { value: 'anthropic', label: 'Anthropic Claude' },
-              { value: 'openai', label: 'OpenAI-compatible' },
             ]}
             {...register('ai_provider')}
           />
           {aiProvider !== 'rule_based' ? (
             <>
-              <Input label="Model" placeholder={aiProvider === 'anthropic' ? 'claude-sonnet-5' : 'gpt-4.1-mini'} {...register('ai_model')} />
+              <Input label="Model" placeholder="claude-opus-5" {...register('ai_model')} />
               {secret('ai_api_key', 'API key')}
             </>
           ) : null}

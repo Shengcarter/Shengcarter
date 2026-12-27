@@ -24,16 +24,4 @@ function sum(values) {
   return values.reduce((acc, v) => acc.plus(D(v)), D(0));
 }
 
-function percentOf(amount, percent) {
-  return D(amount).times(D(percent)).dividedBy(100);
-}
-
-function min(a, b) {
-  return Decimal.min(D(a), D(b));
-}
-
-function max(a, b) {
-  return Decimal.max(D(a), D(b));
-}
-
-module.exports = { Decimal, D, round, toNumber, sum, percentOf, min, max };
+module.exports = { Decimal, D, round, toNumber, sum };

@@ -142,6 +142,7 @@ export function ProfitReport({ params }) {
                   <p>Discounts given: {money(s.discounts)} (already deducted from sales).</p>
                   <p>Commission earned but not yet paid out: {money(s.unpaidCommission)} — it becomes an expense when it is paid out.</p>
                   <p>Once all commission for the period has been paid out, profit after commission equals net profit.</p>
+                  <p>When a service is refunded, the products used on it and commission already paid out for it stay a cost.</p>
                   <p>Customer balances still owed: {money(s.outstanding)}.</p>
                 </div>
               </Card>
