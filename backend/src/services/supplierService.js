@@ -234,9 +234,10 @@ async function createPurchase(data, ctx, options = {}) {
       action: 'purchase.created', entityType: 'purchase', entityId: purchase.id,
       description: `Created purchase ${code} from ${supplier.name} (${lines.length} item(s))${data.receiveNow ? ' and received stock' : ''}`,
     }, conn);
+    // With the purchase: when the payment is refused, nothing is saved.
+    if (data.initialPayment?.amount) await savePayment(conn, purchase.id, { ...data.initialPayment, paymentDate: data.purchaseDate }, ctx);
     return purchase.id;
   });
-  if (data.initialPayment?.amount) await recordPayment(id, { ...data.initialPayment, paymentDate: data.purchaseDate }, ctx);
   return getPurchase(id, ctx);
 }
 
@@ -261,23 +262,25 @@ async function cancelPurchase(id, ctx) {
   return getPurchase(id, ctx);
 }
 
+async function savePayment(conn, purchaseId, data, ctx) {
+  const purchase = await db.queryOne('SELECT id, code, supplier_id, branch_id, status, total, amount_paid FROM purchases WHERE id = ? FOR UPDATE', [purchaseId], conn);
+  if (!purchase || purchase.branch_id !== ctx.branchId) throw ApiError.notFound('Purchase not found');
+  if (purchase.status === 'cancelled') throw ApiError.badRequest('Cannot pay a cancelled purchase');
+  const balance = D(purchase.total).minus(purchase.amount_paid);
+  if (D(data.amount).greaterThan(balance)) throw ApiError.validation([{ field: 'amount', message: `Amount exceeds the balance of ${toNumber(balance)}` }]);
+  const paid = D(purchase.amount_paid).plus(data.amount);
+  await db.query(
+    `INSERT INTO supplier_payments (supplier_id, purchase_id, branch_id, amount, payment_method, payment_date, reference, notes, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [purchase.supplier_id, purchase.id, ctx.branchId, data.amount, data.paymentMethod, data.paymentDate, data.reference || null, data.notes || null, ctx.userId],
+    conn,
+  );
+  await db.query('UPDATE purchases SET amount_paid = ?, payment_status = ? WHERE id = ?', [toNumber(paid), paymentStatus(purchase.total, paid), purchase.id], conn);
+  await audit.record(ctx, { action: 'purchase.payment_recorded', entityType: 'purchase', entityId: purchase.id, description: `Paid ${data.amount} on ${purchase.code}` }, conn);
+}
+
 async function recordPayment(purchaseId, data, ctx) {
-  await db.withTransaction(async (conn) => {
-    const purchase = await db.queryOne('SELECT id, code, supplier_id, branch_id, status, total, amount_paid FROM purchases WHERE id = ? FOR UPDATE', [purchaseId], conn);
-    if (!purchase || purchase.branch_id !== ctx.branchId) throw ApiError.notFound('Purchase not found');
-    if (purchase.status === 'cancelled') throw ApiError.badRequest('Cannot pay a cancelled purchase');
-    const balance = D(purchase.total).minus(purchase.amount_paid);
-    if (D(data.amount).greaterThan(balance)) throw ApiError.validation([{ field: 'amount', message: `Amount exceeds the balance of ${toNumber(balance)}` }]);
-    const paid = D(purchase.amount_paid).plus(data.amount);
-    await db.query(
-      `INSERT INTO supplier_payments (supplier_id, purchase_id, branch_id, amount, payment_method, payment_date, reference, notes, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [purchase.supplier_id, purchase.id, ctx.branchId, data.amount, data.paymentMethod, data.paymentDate, data.reference || null, data.notes || null, ctx.userId],
-      conn,
-    );
-    await db.query('UPDATE purchases SET amount_paid = ?, payment_status = ? WHERE id = ?', [toNumber(paid), paymentStatus(purchase.total, paid), purchase.id], conn);
-    await audit.record(ctx, { action: 'purchase.payment_recorded', entityType: 'purchase', entityId: purchase.id, description: `Paid ${data.amount} on ${purchase.code}` }, conn);
-  });
+  await db.withTransaction((conn) => savePayment(conn, purchaseId, data, ctx));
   return getPurchase(purchaseId, ctx);
 }
 

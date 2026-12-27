@@ -6,7 +6,7 @@ const serviceFinance = require('../services/serviceFinanceService');
 const documentService = require('../services/documentService');
 
 async function create(req, res) {
-  const sale = await salesService.createSale(req.body, req.ctx);
+  const sale = await salesService.createSaleOnce(req.body, req.ctx);
   sendCreated(res, sale, sale.isBackdated ? `Sale recorded for a previous date — ${sale.invoiceNumber}` : `Sale completed — ${sale.invoiceNumber}`);
 }
 

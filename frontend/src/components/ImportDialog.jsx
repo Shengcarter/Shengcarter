@@ -13,6 +13,8 @@ const STATUS = {
   error: { label: 'Problem', tone: 'danger' },
 };
 const MAX_SHOWN = 200;
+// A big file can take longer than the usual 30 seconds, and trying again would start a second import.
+const NO_TIMEOUT = { timeout: 0 };
 
 function Tile({ label, value, tone }) {
   return (
@@ -63,7 +65,7 @@ export function ImportDialog({ open, onClose, type, title, intro, notice, column
     setError(null);
     setBusy(true);
     try {
-      const res = await http.upload(`/imports/${type}/preview`, 'file', chosen);
+      const res = await http.upload(`/imports/${type}/preview`, 'file', chosen, {}, NO_TIMEOUT);
       setPreview(res.data);
       setFilter(res.data.summary.errors ? 'error' : 'all');
     } catch (e) {
@@ -81,7 +83,7 @@ export function ImportDialog({ open, onClose, type, title, intro, notice, column
   const runImport = async () => {
     setBusy(true);
     try {
-      const res = await http.upload(`/imports/${type}`, 'file', file, { skipInvalid: String(skipInvalid) });
+      const res = await http.upload(`/imports/${type}`, 'file', file, { skipInvalid: String(skipInvalid) }, NO_TIMEOUT);
       setResult(res.data);
       toast.success(res.message);
       for (const key of invalidate) qc.invalidateQueries({ queryKey: key });

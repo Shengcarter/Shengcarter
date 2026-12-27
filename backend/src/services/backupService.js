@@ -208,6 +208,9 @@ async function writeDump(conn, out) {
       if (out.write(text)) resolve();
       else out.once('drain', resolve).once('error', reject);
     });
+  // Every table as it is at this moment, also while the salon keeps working.
+  await conn.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+  await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
   const [[{ version }]] = await conn.query('SELECT VERSION() AS version');
   await write(`-- ${config.appName} database backup\n-- Database: ${config.db.database}\n-- Created: ${new Date().toISOString()} (UTC)\n-- Server: MySQL ${version}\n\n`);
   await write("SET NAMES utf8mb4;\nSET time_zone = '+00:00';\nSET FOREIGN_KEY_CHECKS = 0;\nSET UNIQUE_CHECKS = 0;\n\n");

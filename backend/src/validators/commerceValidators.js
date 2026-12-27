@@ -167,6 +167,8 @@ const quoteItem = z.discriminatedUnion('type', [
 const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour) format');
 
 const saleBody = z.object({
+  // Made by the till for each cart, so a sale sent again after a lost answer is not saved twice.
+  requestId: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   // "Record previous sale": the business date (and optional time) it happened.
   soldDate: z.preprocess((v) => (v === '' ? undefined : v), isoDate.optional()),
   soldTime: z.preprocess((v) => (v === '' ? undefined : v), timeOfDay.optional()),

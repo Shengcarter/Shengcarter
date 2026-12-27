@@ -211,7 +211,6 @@ payrollRouter.get('/payouts', validate({ query: v.payroll.payoutList }), async (
 payrollRouter.post('/payouts/generate', validate({ body: v.payroll.generate }), async (req, res) => {
   const result = await payrollService.generate(req.body, req.ctx);
   const parts = [`${result.created} payout${result.created === 1 ? '' : 's'} prepared`];
-  if (result.skipped.length) parts.push(`${result.skipped.length} already prepared for this period`);
   if (result.nothingOwed.length && !result.created) parts.push('no unpaid commission in this period');
   sendSuccess(res, result, parts.join('; '));
 });

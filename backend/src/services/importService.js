@@ -586,7 +586,21 @@ async function preview(type, file, ctx) {
   return analysis;
 }
 
-async function run(type, file, { skipInvalid = false } = {}, ctx) {
+// One import at a time: a second one could not see the rows the first is still saving, and would save them again.
+// shortcut: this lives in one process; with several API processes, use a database lock.
+let importing = false;
+
+async function run(type, file, options, ctx) {
+  if (importing) throw ApiError.conflict('Another import is still running. Wait until it has finished, then check what it saved before importing again.');
+  importing = true;
+  try {
+    return await checkAndSave(type, file, options, ctx);
+  } finally {
+    importing = false;
+  }
+}
+
+async function checkAndSave(type, file, { skipInvalid = false } = {}, ctx) {
   const def = definition(type);
   const { _rows, ...analysis } = await analyse(type, file, ctx);
   if (analysis.summary.errors && !skipInvalid) {

@@ -116,6 +116,9 @@ async function setAttachment(id, publicPath, ctx) {
 // ---- Categories --------------------------------------------------------------------------
 const slugify = (name) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 
+// Commission payouts find their category by this code, whatever its name ('salaries' before migration 006).
+const PAYOUT_SLUGS = ['staff_commissions', 'salaries'];
+
 async function listCategories() {
   return camelizeRows(
     await db.query('SELECT c.id, c.name, c.slug, c.is_active, (SELECT COUNT(*) FROM expenses e WHERE e.category_id = c.id) AS expense_count FROM expense_categories c ORDER BY c.name'),
@@ -125,7 +128,7 @@ async function listCategories() {
 async function saveCategory(id, data, ctx) {
   let targetId = id;
   if (id) {
-    const result = await db.query('UPDATE expense_categories SET name = ?, slug = ?, is_active = ? WHERE id = ?', [data.name, slugify(data.name), data.isActive === false ? 0 : 1, id]);
+    const result = await db.query('UPDATE expense_categories SET name = ?, slug = IF(slug IN (?), slug, ?), is_active = ? WHERE id = ?', [data.name, PAYOUT_SLUGS, slugify(data.name), data.isActive === false ? 0 : 1, id]);
     if (!result.affectedRows) throw ApiError.notFound('Category not found');
   } else {
     const result = await db.query('INSERT INTO expense_categories (name, slug) VALUES (?, ?)', [data.name, slugify(data.name)]);
@@ -138,7 +141,7 @@ async function saveCategory(id, data, ctx) {
 async function deleteCategory(id, ctx) {
   const category = await db.queryOne('SELECT slug FROM expense_categories WHERE id = ?', [id]);
   if (!category) throw ApiError.notFound('Category not found');
-  if (['staff_commissions', 'salaries'].includes(category.slug)) throw ApiError.badRequest('The Staff commissions category is used for commission payouts and cannot be deleted');
+  if (PAYOUT_SLUGS.includes(category.slug)) throw ApiError.badRequest('The Staff commissions category is used for commission payouts and cannot be deleted');
   const used = await db.queryOne('SELECT COUNT(*) AS total FROM expenses WHERE category_id = ?', [id]);
   if (Number(used.total)) throw ApiError.conflict('This category has expenses. Deactivate it instead.');
   await db.query('DELETE FROM expense_categories WHERE id = ?', [id]);

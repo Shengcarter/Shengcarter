@@ -84,7 +84,7 @@ async function listPayouts(filters, ctx) {
              (SELECT COUNT(*) FROM commissions c WHERE c.salary_record_id = r.id) AS commission_count`,
     from: `FROM salary_records r JOIN employees e ON e.id = r.employee_id WHERE ${where.join(' AND ')}`,
     params,
-    orderBy: 'r.period_start DESC, e.full_name',
+    orderBy: 'r.period_start DESC, e.full_name, r.id',
     paging: getPaging(filters),
   });
   return { ...result, rows: camelizeRows(result.rows) };
@@ -110,7 +110,9 @@ function netPay({ baseSalary = 0, commissionAmount, bonus, deductions }) {
 
 /**
  * Prepare a pending payout per employee for a period from their unpaid
- * commission earned in it. People with no commission get no payout.
+ * commission earned in it. People with no commission get no payout. Preparing
+ * the same period again pays what was recorded late: commission already in a
+ * payout is never taken twice.
  */
 async function generate({ periodStart, periodEnd, employeeIds }, ctx) {
   const range = localDateRange(periodStart, periodEnd);
@@ -120,18 +122,12 @@ async function generate({ periodStart, periodEnd, employeeIds }, ctx) {
     employeeIds?.length ? [ctx.branchId, employeeIds] : [ctx.branchId],
   );
   const created = [];
-  const skipped = [];
   const nothingOwed = [];
   await db.withTransaction(async (conn) => {
     for (const e of employees) {
-      const exists = await db.queryOne('SELECT id FROM salary_records WHERE employee_id = ? AND period_start = ?', [e.id, periodStart], conn);
-      if (exists) {
-        skipped.push(e.full_name);
-        continue;
-      }
       const commission = await db.queryOne(
         `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS count FROM commissions
-         WHERE employee_id = ? AND branch_id = ? AND status = 'earned' AND salary_record_id IS NULL AND earned_at >= ? AND earned_at < ?`,
+         WHERE employee_id = ? AND branch_id = ? AND status = 'earned' AND salary_record_id IS NULL AND earned_at >= ? AND earned_at < ? FOR UPDATE`,
         [e.id, ctx.branchId, range.start, range.end],
         conn,
       );
@@ -156,10 +152,10 @@ async function generate({ periodStart, periodEnd, employeeIds }, ctx) {
     }
     await audit.record(ctx, {
       action: 'payroll.generated', entityType: 'salary_record',
-      description: `Prepared ${created.length} commission payout(s) for ${periodStart} to ${periodEnd}`, metadata: { skipped, nothingOwed },
+      description: `Prepared ${created.length} commission payout(s) for ${periodStart} to ${periodEnd}`, metadata: { nothingOwed },
     }, conn);
   });
-  return { created: created.length, skipped, nothingOwed };
+  return { created: created.length, nothingOwed };
 }
 
 async function updatePayout(id, data, ctx) {

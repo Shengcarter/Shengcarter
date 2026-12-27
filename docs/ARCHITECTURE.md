@@ -118,6 +118,7 @@ Race conditions are prevented with row locks inside the transaction:
 | --- | --- | --- |
 | Booking / rescheduling | stylist row `FOR UPDATE`, then overlap check | double-booking the same stylist |
 | Sale | product rows, customer row, appointment row `FOR UPDATE` | overselling stock, double-spending loyalty points, billing an appointment twice |
+| Sale sent again after a lost answer | unique `sales.request_id`, made by the till for each cart | saving the same sale twice |
 | Payment / refund | sale row `FOR UPDATE` | over-refunding, paying more than the balance |
 | Document numbers | atomic `UPDATE … LAST_INSERT_ID(current_value + 1)` on `sequences` | duplicate invoice/receipt numbers |
 

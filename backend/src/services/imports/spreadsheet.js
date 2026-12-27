@@ -93,9 +93,10 @@ async function readGrid(buffer, fileName, preferredSheet) {
   const sheet = sheets.find((ws) => normalizeHeader(ws.name) === normalizeHeader(preferredSheet)) || sheets[0];
   if (!sheet) return [];
   const grid = [];
-  sheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
+  // Only rows with cells, each as wide as itself: sheet.columnCount goes through the whole sheet every time.
+  sheet.eachRow((row, rowNumber) => {
     const values = [];
-    for (let c = 1; c <= sheet.columnCount; c += 1) values.push(cellValue(row.getCell(c).value));
+    for (let c = 1; c <= row.cellCount; c += 1) values.push(cellValue(row.getCell(c).value));
     grid[rowNumber - 1] = values;
   });
   return Array.from(grid, (r) => r || []);

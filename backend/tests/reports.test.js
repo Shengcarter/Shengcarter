@@ -36,6 +36,16 @@ describe('reports', () => {
     expect(seriesTotal).toBe(s.gross);
   });
 
+  test('a voided sale is not counted as money received', async () => {
+    const cash = async () => (await admin.get(`/reports/sales?from=${today}&to=${today}`)).body.data.paymentMethods.find((m) => m.method === 'cash');
+    const before = await cash();
+    const product = await db.queryOne("SELECT id FROM products WHERE is_retail = 1 AND status = 'active' AND quantity >= 1 ORDER BY id LIMIT 1");
+    const sale = (await admin.post('/sales', { items: [{ type: 'product', productId: product.id, quantity: 1 }], payments: [{ method: 'cash', amount: 1000000 }] })).body.data;
+    expect((await cash()).received).toBe(before.received + sale.total);
+    expect((await admin.post(`/sales/${sale.id}/void`, { reason: 'Entered twice' })).status).toBe(200);
+    expect(await cash()).toEqual(before);
+  });
+
   test('profit = net sales − cost of goods − expenses', async () => {
     const res = await admin.get(`/reports/profit?from=${today}&to=${today}`);
     const s = res.body.data.summary;

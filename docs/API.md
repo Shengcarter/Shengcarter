@@ -136,7 +136,7 @@ An appointment can have up to 6 staff (`staff: [{ id, fullName, color }]` in res
 | GET / POST | `/leave` | `leave.manage` (staff may request their own with `attendance.self`) |
 | PATCH | `/leave/:id/status` | `leave.manage` |
 | GET | `/payroll/commissions`, `/payroll/payouts` | `payroll.manage` |
-| POST | `/payroll/payouts/generate` `{ periodStart, periodEnd, employeeIds? }` — one payout per person with unpaid commission in the period | `payroll.manage` |
+| POST | `/payroll/payouts/generate` `{ periodStart, periodEnd, employeeIds? }` — one payout per person with unpaid commission in the period; run again, it adds a payout for commission recorded since | `payroll.manage` |
 | PATCH / DELETE | `/payroll/payouts/:id` `{ bonus?, deductions?, notes? }` | `payroll.manage` |
 | POST | `/payroll/payouts/:id/pay` `{ paymentMethod, paidDate }` (records a "Staff commissions" expense) | `payroll.manage` |
 
@@ -147,7 +147,7 @@ Staff are paid by commission only; employees have no salary field.
 | Method | Path | Permission |
 | --- | --- | --- |
 | POST | `/sales/quote` | `pos.create` — prices a cart without saving |
-| POST | `/sales` | `pos.create` |
+| POST | `/sales` | `pos.create` — an optional `requestId` (32 hex characters, new for each cart) makes it safe to send again: the same sale is returned, not saved twice; `409` if the cart was changed after it was saved |
 | GET | `/sales` (`from`, `to`, `status`: completed\|refunded\|voided, `source`: pos\|backdated\|import, `paymentStatus`, `method`, `search`) | `sales.view` |
 | GET | `/sales/:id` | `sales.view` or `pos.create` |
 | GET | `/sales/:id/document?format=a4\|thermal&download=1` | `sales.view` or `pos.create` (PDF) |
@@ -229,7 +229,7 @@ Sale details return `source`, `isBackdated`, `backdateReason`, `originalSoldAt`,
 | POST | `/imports/customers/preview` · `/imports/sales/preview` (multipart `file`) | `customers.import` / `sales.import` — checks the file; nothing is saved |
 | POST | `/imports/customers` · `/imports/sales` (multipart `file`, `skipInvalid`) | `customers.import` / `sales.import` |
 
-Files are `.xlsx` or `.csv` (comma, semicolon or tab separated), up to 5,000 rows and `MAX_UPLOAD_MB`; they are read in memory and never stored. Headers are matched loosely (`Phone`, `Phone number`, `Simu`); dates are read day first (`01/09/2026` is 1 September). The preview returns `{ fileName, columns: { mapped, ignored }, summary, rows: [{ rowNumber, status: ready|skip|error, messages, display }] }`. The import checks the file again and saves all rows in one transaction; if any row has a problem it is refused (422) unless `skipInvalid=true`.
+Files are `.xlsx` or `.csv` (comma, semicolon or tab separated), up to 5,000 rows and `MAX_UPLOAD_MB`; they are read in memory and never stored. Headers are matched loosely (`Phone`, `Phone number`, `Simu`); dates are read day first (`01/09/2026` is 1 September). The preview returns `{ fileName, columns: { mapped, ignored }, summary, rows: [{ rowNumber, status: ready|skip|error, messages, display }] }`. The import checks the file again and saves all rows in one transaction; if any row has a problem it is refused (422) unless `skipInvalid=true`. One import runs at a time; a second is refused (409).
 
 - **Customers**: *Full name* and *Phone* are required; phone numbers already registered (or repeated in the file) are skipped.
 - **Sales**: one row per item; rows with the same *Receipt* number form one sale. *Date* and *Item* (a service or product name, SKU or barcode) are required; a blank *Amount* uses the price list. Customers are matched by phone (new phone + name adds the customer); staff by name or code. Every service row goes through **the same financial engine as the till**: the preview shows its split (`display.split`), and a row whose service has no rule for its amount, is not configured, has a band rule with quantity above 1, or has a staff share but no staff is flagged (`Financial rule: …` / `Fill in Staff …`, counted in `summary.ruleProblems`) and never imported — set the rule and import it again. Product cost is estimated from the service's recipe when its rule deducts products (`productCostBasis: recipe_estimate`). Imported sales are marked `isImported` / `source: import`, recorded as paid in full with no tax, do not change stock or loyalty points, and their staff shares are saved as commission already paid (they show in reports, never in a new payout); receipts already imported are skipped. Refunding or voiding an imported sale does not return stock.
