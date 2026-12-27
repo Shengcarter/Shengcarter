@@ -53,7 +53,7 @@ describe('role permissions', () => {
     expect(list.body.data.map((a) => a.id)).not.toContain(booked[1]);
     expect((await stylist.get(`/appointments/${booked[1]}`)).status).toBe(404);
     // Search shows the same ones, also when they are the second person on it.
-    const day = await nextWorkingDay(other.employee_id, 30);
+    const day = await nextWorkingDay(other.employee_id, 60); // other suites book the same stylist up to 40 days ahead
     const helping = await admin.post('/appointments', { customerId: customer, employeeIds: [other.employee_id, me.employeeId], serviceIds: [other.service_id], startTime: `${day.date}T${day.start}` });
     expect(helping.status).toBe(201);
     const found = async (id) => (await stylist.get(`/search?q=${(await admin.get(`/appointments/${id}`)).body.data.code}`)).body.data.appointments.map((a) => a.id);
