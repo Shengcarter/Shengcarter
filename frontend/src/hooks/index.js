@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { newRequestId } from '../utils/requestId';
 import { useAuthStore, hasPermission } from '../store/authStore';
 
@@ -21,11 +21,11 @@ export function useRequestId(open) {
   return ref;
 }
 
-/** Returns a `can(permission)` checker bound to the signed-in user. */
+/** Returns a `can(permission)` checker bound to the signed-in user; the same function until they change, so effects can depend on it. */
 export function usePermission() {
   const user = useAuthStore((s) => s.user);
   const permissions = useAuthStore((s) => s.permissions);
-  return (permission) => hasPermission({ user, permissions }, permission);
+  return useCallback((permission) => hasPermission({ user, permissions }, permission), [user, permissions]);
 }
 
 export function useSettings() {

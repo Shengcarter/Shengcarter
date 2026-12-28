@@ -23,6 +23,7 @@ function initialState(appointment, preset) {
     return {
       customer: { id: appointment.customerId, fullName: appointment.customerName, phone: appointment.customerPhone, code: appointment.customerCode },
       serviceIds: appointment.services.map((s) => s.serviceId),
+      prices: Object.fromEntries(appointment.services.filter((s) => s.priceEdited).map((s) => [s.serviceId, String(s.price)])),
       employeeIds: appointment.staff?.length ? appointment.staff.map((m) => m.id) : [appointment.employeeId],
       date: start.toISODate(),
       time: start.toFormat('HH:mm'),
@@ -34,6 +35,7 @@ function initialState(appointment, preset) {
   return {
     customer: preset?.customer || null,
     serviceIds: [],
+    prices: {}, // changed for this booking, by service id
     employeeIds: preset?.employeeId ? [preset.employeeId] : [],
     date: preset?.date || todayISO(),
     time: preset?.time || null,
@@ -41,6 +43,20 @@ function initialState(appointment, preset) {
     status: 'confirmed',
     notes: '',
   };
+}
+
+/** The price of a chosen service, for this booking only: one of its set prices, or any amount. */
+function PriceField({ service, value, onChange }) {
+  const className = 'h-8 w-28 shrink-0 rounded-lg border border-line bg-surface px-2 text-right text-sm font-medium tabular-nums focus:border-brand-500 focus:outline-none';
+  const label = `Price for ${service.name}`;
+  const options = service.financialRule?.priceOptions;
+  return options ? (
+    <select aria-label={label} className={className} value={String(value)} onChange={(e) => onChange(e.target.value)}>
+      {options.map((p) => <option key={p} value={String(p)}>{formatMoney(p)}</option>)}
+    </select>
+  ) : (
+    <input aria-label={label} className={className} type="number" min="0" step="any" inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />
+  );
 }
 
 /** Create or edit an appointment with server-checked availability. */
@@ -67,7 +83,8 @@ export function AppointmentFormModal({ open, onClose, appointment, preset, onSav
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const selectedServices = useMemo(() => (services.data || []).filter((s) => form.serviceIds.includes(s.id)), [services.data, form.serviceIds]);
   const totalDuration = selectedServices.reduce((sum, s) => sum + s.durationMinutes, 0);
-  const totalPrice = selectedServices.reduce((sum, s) => sum + Number(s.price), 0);
+  const priceOf = (s) => form.prices[s.id] ?? s.price;
+  const totalPrice = selectedServices.reduce((sum, s) => sum + Number(priceOf(s)), 0);
 
   // Staff who perform at least one chosen service (or everyone, for helpers).
   const performsAny = (e) => form.serviceIds.some((id) => e.serviceIds.includes(id));
@@ -99,7 +116,9 @@ export function AppointmentFormModal({ open, onClose, appointment, preset, onSav
   const submit = async () => {
     const next = {};
     if (!form.customer) next.customer = 'Choose a customer';
+    const unpriced = selectedServices.filter((s) => form.prices[s.id] !== undefined && !(Number(form.prices[s.id]) > 0));
     if (!form.serviceIds.length) next.services = 'Choose at least one service';
+    else if (unpriced.length) next.services = `Enter a price for ${unpriced.map((s) => s.name).join(', ')}`;
     if (!form.employeeIds.length) next.employee = 'Choose who will do it';
     else if (uncovered.length) next.employee = `Nobody chosen performs ${uncovered.map((s) => s.name).join(', ')}`;
     if (!form.time) next.time = 'Choose a time';
@@ -111,6 +130,7 @@ export function AppointmentFormModal({ open, onClose, appointment, preset, onSav
       customerId: form.customer.id,
       employeeIds: form.employeeIds,
       serviceIds: form.serviceIds,
+      servicePrices: selectedServices.filter((s) => form.prices[s.id] !== undefined).map((s) => ({ serviceId: s.id, price: Number(form.prices[s.id]) })),
       startTime: localToISO(form.date, form.time),
       notes: form.notes || null,
       source: form.source,
@@ -128,7 +148,7 @@ export function AppointmentFormModal({ open, onClose, appointment, preset, onSav
       const fieldErrors = {};
       for (const e of error.errors || []) {
         if (e.field === 'startTime') fieldErrors.time = e.message;
-        if (e.field === 'serviceIds') fieldErrors.services = e.message;
+        if (e.field === 'serviceIds' || e.field.startsWith('servicePrices')) fieldErrors.services = e.message;
         if (e.field === 'employeeId' || e.field === 'employeeIds') fieldErrors.employee = e.message;
         if (e.field === 'customerId') fieldErrors.customer = e.message;
       }
@@ -178,18 +198,25 @@ export function AppointmentFormModal({ open, onClose, appointment, preset, onSav
                     {list.map((s) => {
                       const checked = form.serviceIds.includes(s.id);
                       return (
-                        <label key={s.id} className={cn('flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2', checked ? 'bg-brand-500/10' : 'hover:bg-surface-2')}>
-                          <input type="checkbox" className="size-4 accent-brand-500" checked={checked} onChange={() => toggleService(s.id)} />
-                          <span className="flex-1 text-sm">{s.name}</span>
-                          <span className="text-xs text-muted">{formatDuration(s.durationMinutes)}</span>
-                          <span className="w-24 text-right text-sm font-medium">{formatMoney(s.price)}</span>
-                        </label>
+                        <div key={s.id} className={cn('flex items-center gap-3 rounded-lg px-2', checked ? 'bg-brand-500/10' : 'hover:bg-surface-2')}>
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
+                            <input type="checkbox" className="size-4 accent-brand-500" checked={checked} onChange={() => toggleService(s.id)} />
+                            <span className="min-w-0 flex-1 text-sm">
+                              {s.name}
+                              {checked ? <span className="block text-xs text-muted">Usual price {formatMoney(s.price)}{s.maxPrice ? ` to ${formatMoney(s.maxPrice)}` : ''}</span> : null}
+                            </span>
+                            <span className="text-xs text-muted">{formatDuration(s.durationMinutes)}</span>
+                            {!checked ? <span className="w-24 text-right text-sm font-medium">{formatMoney(s.price)}</span> : null}
+                          </label>
+                          {checked ? <PriceField service={s} value={priceOf(s)} onChange={(price) => set({ prices: { ...form.prices, [s.id]: price } })} /> : null}
+                        </div>
                       );
                     })}
                   </div>
                 ))}
               </div>
             </div>
+            {selectedServices.length ? <p className="mt-1 text-xs text-muted">You can change the price of a chosen service. It is used for this booking only, and the till charges it.</p> : null}
             {errors.services ? <p className="mt-1 text-xs text-danger" role="alert">{errors.services}</p> : null}
           </div>
 

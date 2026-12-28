@@ -16,6 +16,7 @@ const settings = require('./settingsService');
 const scheduleService = require('./scheduleService');
 const notificationService = require('./notificationService');
 const messaging = require('./messaging');
+const serviceFinance = require('./serviceFinanceService');
 const audit = require('./auditService');
 
 /**
@@ -127,10 +128,14 @@ async function loadCustomer(conn, customerId) {
   return customer;
 }
 
-/** Load services in the requested order and check someone in the team performs each one. */
-async function resolveServices(conn, serviceIds, team) {
+/**
+ * Load services in the requested order and check someone in the team performs
+ * each one. `servicePrices` are prices changed for this booking; when they are
+ * not sent (moving an appointment), prices agreed earlier (`booked`) stay.
+ */
+async function resolveServices(conn, serviceIds, team, { servicePrices, booked = [] } = {}) {
   const unique = [...new Set(serviceIds)];
-  const rows = await db.query('SELECT id, name, price, duration_minutes, is_active FROM services WHERE id IN (?)', [unique], conn);
+  const rows = await db.query('SELECT id, name, price, max_price, duration_minutes, is_active FROM services WHERE id IN (?)', [unique], conn);
   if (rows.length !== unique.length) throw ApiError.validation([{ field: 'serviceIds', message: 'One or more services do not exist' }]);
   const inactive = rows.filter((s) => !s.is_active);
   if (inactive.length) throw ApiError.validation([{ field: 'serviceIds', message: `Not available: ${inactive.map((s) => s.name).join(', ')}` }]);
@@ -143,7 +148,28 @@ async function resolveServices(conn, serviceIds, team) {
     const who = team.length === 1 ? `${team[0].full_name} does not perform` : 'Nobody in the chosen team performs';
     throw ApiError.validation([{ field: 'serviceIds', message: `${who}: ${missing.map((s) => s.name).join(', ')}` }]);
   }
-  return unique.map((sid) => rows.find((r) => r.id === sid));
+  // Only a price the till can charge: inside the service's range and covered by its financial rule.
+  const rules = servicePrices?.length ? await serviceFinance.rulesFor(unique, conn) : new Map();
+  const errors = [];
+  const services = unique.map((sid) => {
+    const service = rows.find((r) => r.id === sid);
+    const agreed = (servicePrices || booked.filter((s) => s.priceEdited)).find((p) => p.serviceId === sid)?.price;
+    if (agreed === undefined || D(agreed).equals(service.price)) return service;
+    const problem = servicePrices && (serviceFinance.rangeProblem(service, agreed) || serviceFinance.bandProblem(service, agreed, rules.get(sid)));
+    if (problem) errors.push({ field: 'servicePrices', message: problem });
+    return { ...service, usualPrice: service.price, price: agreed, priceEdited: true };
+  });
+  if (errors.length) throw ApiError.validation(errors);
+  return services;
+}
+
+/** For the activity log: ". Price changed: Silk Press 35,000 → 40,000", or "". */
+function priceChanges(services, booked = []) {
+  const changes = services.flatMap((s) => {
+    const from = booked.find((b) => b.serviceId === s.id)?.price ?? s.usualPrice ?? s.price;
+    return D(from).equals(s.price) ? [] : [`${s.name} ${Number(from).toLocaleString('en')} → ${Number(s.price).toLocaleString('en')}`];
+  });
+  return changes.length ? `. Price changed: ${changes.join(', ')}` : '';
 }
 
 async function assertSlotAvailable(conn, { team, customerId, start, end, excludeId = 0, checkPast = true }) {
@@ -209,7 +235,7 @@ async function create(data, ctx) {
   const result = await db.withTransaction(async (conn) => {
     const team = await lockTeam(conn, teamIds(data), ctx.branchId);
     const customer = await loadCustomer(conn, data.customerId);
-    const services = await resolveServices(conn, data.serviceIds, team);
+    const services = await resolveServices(conn, data.serviceIds, team, { servicePrices: data.servicePrices });
     const totalDuration = services.reduce((sum, s) => sum + s.duration_minutes, 0);
     const totalPrice = toNumber(services.reduce((sum, s) => sum.plus(s.price), D(0)));
     const start = parseStart(data.startTime);
@@ -238,7 +264,7 @@ async function create(data, ctx) {
     await model.replaceStaff(conn, id, team.map((e) => e.id));
     await audit.record(ctx, {
       action: 'appointment.created', entityType: 'appointment', entityId: id,
-      description: `Booked ${code} for ${customer.full_name} with ${team.map((e) => e.full_name).join(', ')} on ${fmtDate(start)} at ${fmtTime(start)}`,
+      description: `Booked ${code} for ${customer.full_name} with ${team.map((e) => e.full_name).join(', ')} on ${fmtDate(start)} at ${fmtTime(start)}${priceChanges(services)}`,
     }, conn);
     // Walk-ins are already here, so they get no "please confirm" message and
     // no reminder. When the booking is already inside the reminder window, the
@@ -280,7 +306,7 @@ async function update(id, data, ctx) {
     const customerId = data.customerId || existing.customerId;
     await loadCustomer(conn, customerId);
     const serviceIds = data.serviceIds || existing.services.map((s) => s.serviceId);
-    const services = await resolveServices(conn, serviceIds, team);
+    const services = await resolveServices(conn, serviceIds, team, { servicePrices: data.servicePrices, booked: existing.services });
     const totalDuration = services.reduce((sum, s) => sum + s.duration_minutes, 0);
     const totalPrice = toNumber(services.reduce((sum, s) => sum.plus(s.price), D(0)));
     const start = data.startTime ? parseStart(data.startTime) : new Date(existing.startTime);
@@ -306,9 +332,9 @@ async function update(id, data, ctx) {
       action: timeChanged ? 'appointment.rescheduled' : 'appointment.updated',
       entityType: 'appointment',
       entityId: id,
-      description: timeChanged
+      description: `${timeChanged
         ? `Rescheduled ${existing.code} to ${fmtDate(start)} ${fmtTime(start)} with ${team.map((e) => e.full_name).join(', ')}`
-        : `Updated ${existing.code}`,
+        : `Updated ${existing.code}`}${priceChanges(services, existing.services)}`,
       metadata: timeChanged ? { from: existing.startTime, to: start, fromStaff: previousTeam, toStaff: team.map((e) => e.id) } : null,
     }, conn);
   });

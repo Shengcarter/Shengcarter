@@ -6,7 +6,7 @@ const { D, round, toNumber } = require('../utils/money');
 const { hasPermission } = require('../middleware/auth');
 const { calculateTotals, splitEvenly } = require('./pricing');
 const { productCost } = require('./costing');
-const { calculateServiceFinancials, FinancialRuleError, normalizeRule, ruleFromSnapshot, findBand, GENERAL_RULE } = require('./financialRules');
+const { calculateServiceFinancials, FinancialRuleError, normalizeRule, ruleFromSnapshot, findBand, bandName, GENERAL_RULE } = require('./financialRules');
 const settings = require('./settingsService');
 const inventoryService = require('./inventoryService');
 const audit = require('./auditService');
@@ -63,6 +63,18 @@ async function rulesFor(serviceIds, conn) {
     map.set(r.service_id, { id: r.id || null, version: r.version || null, method: config.method, config });
   }
   return map;
+}
+
+/** Why a price is outside the service's own price range, or null (also when it has no range). */
+function rangeProblem(service, price) {
+  if (service.max_price === null || (D(price).greaterThanOrEqualTo(service.price) && D(price).lessThanOrEqualTo(service.max_price))) return null;
+  return `Enter a price for ${service.name} between ${Number(service.price).toLocaleString('en')} and ${Number(service.max_price).toLocaleString('en')}`;
+}
+
+/** Why a price cannot be split by the service's financial rule (so cannot be charged), or null. */
+function bandProblem(service, price, rule) {
+  if (rule?.method !== 'bands' || findBand(rule.config, price)) return null;
+  return `${service.name} has no financial rule for ${Number(price).toLocaleString('en')}. Configured prices: ${rule.config.bands.map(bandName).join(', ')}.`;
 }
 
 /**
@@ -789,7 +801,7 @@ function effectiveRate(costing) {
 }
 
 module.exports = {
-  rules, rulesFor, calculate, snapshotOf, canSeeCosts, usageOf, loadProducts, priceUsage, describeUsage, assertInStock, recipesFor, setRecipe,
+  rules, rulesFor, rangeProblem, bandProblem, calculate, snapshotOf, canSeeCosts, usageOf, loadProducts, priceUsage, describeUsage, assertInStock, recipesFor, setRecipe,
   appointmentUsage, recordAppointmentProducts, serviceRevenue, costLine, writeStaff, refreshPayouts, recordLine, effectiveRate,
   forSale, correct, review,
 };

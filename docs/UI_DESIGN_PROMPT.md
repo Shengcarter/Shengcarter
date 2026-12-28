@@ -217,7 +217,7 @@ Show a module only if the user has permission. These are the defaults.
 
 **Booking form**
 - Customer (search or quick-add)
-- One or more services; duration and price come from the services
+- One or more services; duration and price come from the services, and the price can be changed for this booking
 - One or more stylists (a service can be done together)
 - Date and time, offered in available slots
 - Source: walk-in, phone, WhatsApp, online, other

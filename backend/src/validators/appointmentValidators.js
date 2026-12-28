@@ -1,6 +1,6 @@
 'use strict';
 
-const { z, id, isoDate, isoDateTime, optionalText, listQuery, optionalId } = require('./common');
+const { z, id, isoDate, isoDateTime, optionalText, listQuery, optionalId, positiveMoney } = require('./common');
 
 const STATUSES = ['pending', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'];
 const statusList = z
@@ -9,6 +9,8 @@ const statusList = z
   .refine((v) => v.split(',').every((s) => STATUSES.includes(s)), 'Unknown status');
 
 const serviceIds = z.array(id).min(1, 'Choose at least one service').max(10, 'At most 10 services per appointment');
+// Prices changed for this booking; services not listed get their usual price.
+const servicePrices = z.array(z.object({ serviceId: id, price: positiveMoney })).max(10).optional();
 // Staff doing the appointment; the first is the lead. Older clients send employeeId.
 const employeeIds = z.array(id).min(1, 'Choose who will do the appointment').max(6, 'At most 6 staff per appointment')
   .refine((ids) => new Set(ids).size === ids.length, 'Each person can be chosen once');
@@ -37,6 +39,7 @@ module.exports = {
     employeeId: id.optional(),
     employeeIds: employeeIds.optional(),
     serviceIds,
+    servicePrices,
     startTime: isoDateTime,
     notes: optionalText(2000),
     source: source.optional(),
@@ -47,6 +50,7 @@ module.exports = {
     employeeId: id.optional(),
     employeeIds: employeeIds.optional(),
     serviceIds: serviceIds.optional(),
+    servicePrices,
     startTime: isoDateTime.optional(),
     notes: optionalText(2000),
     source: source.optional(),

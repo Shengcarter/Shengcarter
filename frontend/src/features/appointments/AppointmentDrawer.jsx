@@ -129,7 +129,7 @@ export function AppointmentDrawer({ appointmentId, onClose, onEdit }) {
           <ul className="divide-y divide-line rounded-2xl border border-line">
             {a.services.map((s) => (
               <li key={s.serviceId} className="flex items-center justify-between px-4 py-2.5 text-sm">
-                <span>{s.serviceName} <span className="text-muted">· {formatDuration(s.durationMinutes)}</span></span>
+                <span>{s.serviceName} <span className="text-muted">· {formatDuration(s.durationMinutes)}{s.priceEdited ? ' · agreed price' : ''}</span></span>
                 <span className="font-medium">{formatMoney(s.price)}</span>
               </li>
             ))}

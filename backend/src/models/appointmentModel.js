@@ -131,14 +131,14 @@ async function findById(id, conn) {
   );
   if (!row) return null;
   const services = await db.query(
-    `SELECT aps.service_id, aps.service_name, aps.price, aps.duration_minutes
+    `SELECT aps.service_id, aps.service_name, aps.price, aps.price_edited, aps.duration_minutes
      FROM appointment_services aps
      WHERE aps.appointment_id = ? ORDER BY aps.sort_order`,
     [id],
     conn,
   );
   const staff = await staffFor([id], conn);
-  return { ...camelizeRow(row), services: camelizeRows(services), staff: staff.get(id) || [] };
+  return { ...camelizeRow(row), services: camelizeRows(services).map((s) => ({ ...s, priceEdited: Boolean(s.priceEdited) })), staff: staff.get(id) || [] };
 }
 
 async function findByToken(token, conn) {
@@ -192,8 +192,8 @@ async function insert(conn, data) {
 async function replaceServices(conn, appointmentId, services) {
   await db.query('DELETE FROM appointment_services WHERE appointment_id = ?', [appointmentId], conn);
   await db.query(
-    'INSERT INTO appointment_services (appointment_id, service_id, service_name, price, duration_minutes, sort_order) VALUES ?',
-    [services.map((s, i) => [appointmentId, s.id, s.name, s.price, s.duration_minutes, i])],
+    'INSERT INTO appointment_services (appointment_id, service_id, service_name, price, price_edited, duration_minutes, sort_order) VALUES ?',
+    [services.map((s, i) => [appointmentId, s.id, s.name, s.price, s.priceEdited ? 1 : 0, s.duration_minutes, i])],
     conn,
   );
 }
