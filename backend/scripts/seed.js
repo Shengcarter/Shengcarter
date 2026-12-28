@@ -7,7 +7,8 @@
  *   • First Super Admin from ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD — only
  *     when no Super Admin exists. No production password is hard-coded; the
  *     administrator must change it at first login.
- *   • Demo data + demo accounts — only when SEED_DEMO_DATA=true.
+ *   • Demo data + demo accounts — only when SEED_DEMO_DATA=true, and never into
+ *     a salon that already has records of its own (updating runs this again).
  *
  * Usage: npm run seed
  */
@@ -102,6 +103,15 @@ async function seedDemo(conn) {
   }
 }
 
+async function hasOwnRecords(conn) {
+  const [[{ own }]] = await conn.query(
+    `SELECT EXISTS (SELECT 1 FROM customers WHERE is_demo = 0)
+         OR EXISTS (SELECT 1 FROM products WHERE is_demo = 0)
+         OR EXISTS (SELECT 1 FROM sales WHERE is_demo = 0) AS own`,
+  );
+  return Boolean(own);
+}
+
 async function seed() {
   const conn = await connect();
   try {
@@ -110,7 +120,10 @@ async function seed() {
     // Every service has an explicit financial rule; confirmed services are set up.
     await ensureServiceRules(conn);
     await ensureSuperAdmin(conn);
-    if (process.env.SEED_DEMO_DATA === 'true') await seedDemo(conn);
+    if (process.env.SEED_DEMO_DATA === 'true') {
+      if (await hasOwnRecords(conn)) console.log('• Demo data not loaded: this system already has its own records. Set SEED_DEMO_DATA=false in .env.');
+      else await seedDemo(conn);
+    }
     console.log('✔ Seed complete.');
   } finally {
     await conn.end();

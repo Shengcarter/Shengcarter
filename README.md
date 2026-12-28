@@ -119,7 +119,7 @@ Before going live, remove it all with:
 npm --prefix backend run demo:clear      # asks for confirmation; add -- --yes to skip
 ```
 
-It refuses to run (and lists why) if any of your own records use demo records, so real data is never damaged. Then set `SEED_DEMO_DATA=false`.
+It refuses to run (and lists why) if any of your own records use demo records, so real data is never damaged. Then set `SEED_DEMO_DATA=false`. Demo data is never loaded into a system that already has its own customers, products or sales, even if this is forgotten.
 
 ---
 
