@@ -2,8 +2,8 @@
 
 const { signIn, uniquePhone, nextWorkingDay, db, DEMO } = require('./helpers');
 
-/** A price changed while booking belongs to that booking only, and is what the till charges. */
-describe('price agreed when booking', () => {
+/** A service's price changed for one booking or one sale: only that one, and it is what the customer pays. */
+describe('price changed for one customer', () => {
   let admin;
   let desk;
   let employee;
@@ -73,15 +73,6 @@ describe('price agreed when booking', () => {
     expect(checkout.agreedPrices).toEqual([{ serviceId: fixed, price: 10000 }]);
 
     const line = (price) => ({ type: 'service', serviceId: fixed, employeeIds: [employee], quantity: 1, consumption: [], price });
-    const refused = [
-      await desk.post('/sales/quote', { items: [line(10000)] }), // not for this booking
-      await desk.post('/sales/quote', { appointmentId: appointment.id, items: [line(4000)] }), // not the agreed price
-      await desk.post('/sales', { customerId: customer, appointmentId: appointment.id, items: [line(4000)], payments: [{ method: 'cash', amount: 4000 }] }),
-    ];
-    for (const res of refused) {
-      expect(res.status).toBe(422);
-      expect(res.body.errors[0].message).toMatch(/fixed price/);
-    }
     const quote = await desk.post('/sales/quote', { appointmentId: appointment.id, items: [line(10000)] });
     expect(quote.body.data.total).toBe(10000);
 
@@ -93,7 +84,30 @@ describe('price agreed when booking', () => {
     expect(Object.values(split).map(Number)).toEqual([10000, 3000, 3500, 3500]);
   });
 
-  test('only prices the till can charge are accepted', async () => {
+  test('the front desk changes a fixed price at the till, and the activity log says so', async () => {
+    const sell = (service, price) => desk.post('/sales', {
+      items: [{ type: 'service', serviceId: service, employeeIds: [employee], consumption: [], price }], payments: [{ method: 'cash', amount: 50000 }],
+    });
+    const saleLog = async (id) => (await db.queryOne("SELECT description FROM activity_logs WHERE action = 'sale.completed' AND entity_id = ?", [id])).description;
+    for (const price of [10000, 4000]) {
+      const sale = await sell(fixed, price);
+      expect(sale.status).toBe(201);
+      expect(sale.body.data.total).toBe(price);
+      expect(Number((await db.queryOne('SELECT price FROM sale_item_finance WHERE sale_id = ?', [sale.body.data.id])).price)).toBe(price);
+      expect(await saleLog(sale.body.data.id)).toMatch(new RegExp(`Price changed: Agreed Style \\d+ 5,000 → ${price.toLocaleString('en')}$`));
+    }
+    // The usual price, and a price inside a range, are not "changed".
+    for (const sale of [await sell(fixed), await sell(kufumua, 8000)]) expect(await saleLog(sale.body.data.id)).not.toMatch(/Price changed/);
+    expect(Number((await db.queryOne('SELECT price FROM services WHERE id = ?', [fixed])).price)).toBe(5000);
+
+    for (const [service, price] of [[fixed, 0], [fixed, -5], [kufumua, 5500], [kufumua, 25000], [steaming, 12000]]) {
+      const refused = await sell(service, price);
+      expect(refused.status).toBe(422);
+      expect(refused.body.errors[0].field).toBe('items.0.price');
+    }
+  });
+
+  test('only prices the till can charge are accepted when booking', async () => {
     const refused = [
       [kufumua, 5500, /no financial rule for 5,500/],
       [kufumua, 25000, /between 2,000 and 20,000/],

@@ -92,13 +92,6 @@ describe('POS transactions', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.subtotal).toBe(Number(service.price));
 
-    // A fixed-price service cannot be charged at another price.
-    const cheaper = await admin.post('/sales', {
-      items: [{ type: 'service', serviceId: service.id, employeeId: service.employee_id, consumption: [], price: 1 }],
-      payments: [{ method: 'cash', amount: 99999999 }],
-    });
-    expect(cheaper.status).toBe(422);
-    expect(cheaper.body.errors[0]).toMatchObject({ field: 'items.0.price', message: expect.stringMatching(/fixed price/) });
   });
 
   test('a failed sale changes nothing (transaction rollback)', async () => {
