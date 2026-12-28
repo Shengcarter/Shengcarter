@@ -128,7 +128,7 @@ export function ServiceFormModal({ open, onClose, service }) {
             type="number"
             min="0"
             step="any"
-            hint="For services priced by length or complexity: the actual price is chosen at checkout. Leave blank for a fixed price."
+            hint="For services priced by length or complexity: the actual price is chosen at checkout. Leave blank for one usual price, which can still be changed for one booking or sale."
             error={errors.maxPrice?.message}
             {...register('maxPrice')}
           />

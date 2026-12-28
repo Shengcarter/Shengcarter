@@ -98,8 +98,8 @@ function agreedPrices(appointmentId, branchId, conn = null) {
  * here, never the browser). Products, sold or used on services, are
  * row-locked when `lock` is true. `requireUsage`: services with a recipe must
  * say which products were actually used (an empty list means none). A price
- * agreed when `appointmentId` was booked may be charged, also for a service
- * with a fixed price.
+ * agreed when `appointmentId` was booked may be charged, also when the
+ * service's price range was changed since.
  */
 async function resolveLines(conn, items, branchId, { lock = true, requireEmployee = true, requireUsage = false, decimals = 0, appointmentId = null } = {}) {
   const serviceIds = items.filter((i) => i.type === 'service').map((i) => i.serviceId);
@@ -141,12 +141,12 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
         return null;
       }
       if (!team.length && requireEmployee) errors.push({ field: `items.${index}.employeeIds`, message: `Choose who performed ${service.name}` });
-      // Fixed price, the price agreed when booking, or the actual price chosen within the service's range.
+      // The usual price, or the one chosen for this sale: within the service's range, if it has one, or agreed when booking.
       let unitPrice = Number(service.price);
       if (item.price !== undefined && !D(item.price).equals(service.price)) {
         const problem = agreed.some((a) => a.serviceId === service.id && D(a.price).equals(item.price))
           ? null
-          : service.max_price === null ? `${service.name} has a fixed price` : serviceFinance.rangeProblem(service, item.price);
+          : serviceFinance.rangeProblem(service, item.price);
         if (problem) errors.push({ field: `items.${index}.price`, message: problem });
         else unitPrice = Number(item.price);
       }
@@ -170,7 +170,7 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
       }
       return {
         type: 'service', serviceId: service.id, productId: null, employeeId: team[0]?.id || null, staff: team,
-        description: service.name, quantity: item.quantity || 1, unitPrice, unitCost: 0, usage, rule,
+        description: service.name, quantity: item.quantity || 1, unitPrice, usualPrice: Number(service.price), unitCost: 0, usage, rule,
         priceRange: service.max_price === null ? null : { min: Number(service.price), max: Number(service.max_price) },
       };
     }
@@ -401,16 +401,20 @@ async function createSale(data, ctx, options = {}) {
 
     if (options.silent) return { saleId, productIds: [] };
     const summary = { total: toNumber(totals.total), paid: toNumber(paid.amountPaid), balance: toNumber(paid.balance), items: lines.length };
+    // A price inside a range is chosen at every sale; only a changed single price is worth a note.
+    const priceNote = serviceFinance.priceChangeNote(
+      lines.filter((l) => l.type === 'service' && !l.priceRange).map((l) => ({ name: l.description, from: l.usualPrice, to: l.unitPrice })),
+    );
     if (timing.backdated) {
       await audit.record(ctx, {
         action: 'sale.backdated', entityType: 'sale', entityId: saleId,
-        description: `Sale ${numbers.invoiceNumber} recorded for ${localDateString(soldAt)} — total ${summary.total}${customer ? ` for ${customer.full_name}` : ''}: ${timing.reason}`,
+        description: `Sale ${numbers.invoiceNumber} recorded for ${localDateString(soldAt)} — total ${summary.total}${customer ? ` for ${customer.full_name}` : ''}: ${timing.reason}${priceNote}`,
         metadata: { ...summary, soldAt: soldAt.toISOString(), reason: timing.reason },
       }, conn);
     } else {
       await audit.record(ctx, {
         action: 'sale.completed', entityType: 'sale', entityId: saleId,
-        description: `Sale ${numbers.invoiceNumber} completed — total ${summary.total}${customer ? ` for ${customer.full_name}` : ''}`,
+        description: `Sale ${numbers.invoiceNumber} completed — total ${summary.total}${customer ? ` for ${customer.full_name}` : ''}${priceNote}`,
         metadata: summary,
       }, conn);
     }

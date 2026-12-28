@@ -115,7 +115,7 @@ Phone numbers are normalised to international format (`0712 345 678` → `+25571
 | GET | `/appointments/:id/products` — products used per service: `source` `recorded` (by the stylist), `recipe` (the usual amounts) or `none` | view |
 | PUT | `/appointments/:id/products` `{ services: [{ serviceId, products: [{ productId, quantity }] }] }` — until the appointment is billed; stylists only on their own | `appointments.record_products` |
 
-`servicePrices: [{ serviceId, price }]` changes the price of a service for this booking only (inside the service's price range, if it has one, and covered by its financial rule). `PATCH` without it, and `reschedule`, keep prices agreed earlier; an empty list puts the usual prices back. Services come back with `price` and `priceEdited`. The sale (and `/sales/quote` with `appointmentId`) accepts the agreed price, also for a service with a fixed price.
+`servicePrices: [{ serviceId, price }]` changes the price of a service for this booking only (inside the service's price range, if it has one, and covered by its financial rule). `PATCH` without it, and `reschedule`, keep prices agreed earlier; an empty list puts the usual prices back. Services come back with `price` and `priceEdited`. The sale (and `/sales/quote` with `appointmentId`) accepts the agreed price, also when the service's price range was changed since.
 
 An appointment can have up to 6 staff (`staff: [{ id, fullName, color }]` in responses; the first is the lead and `employeeId`). The server rejects double bookings (any member, or the same customer), bookings outside any member's working hours or on approved leave, past times, and services nobody in the team performs. Concurrent bookings for the same slot are serialised with row locks. Stylists see every appointment they are part of.
 
@@ -186,7 +186,7 @@ Sale body:
 
 Prices, discounts, tax (none by default: `financial.tax_mode` is `none`), loyalty value, change and balance are always calculated by the server from the database; any totals sent by the client are ignored. The whole sale (items, stock, commissions, payments, loyalty points, customer statistics, invoice number) is saved in one database transaction.
 
-A service line lists who performed it in `employeeIds` (1–6 people; `employeeId` is still accepted) and the products **actually used** in `consumption`, each in the product's usage unit (e.g. packs, or ml of a product stocked in bottles). For a service with a recipe, `consumption` is required (send `[]` when nothing was used); a service priced by range takes `price` between its price and `maxPrice`.
+A service line lists who performed it in `employeeIds` (1–6 people; `employeeId` is still accepted) and the products **actually used** in `consumption`, each in the product's usage unit (e.g. packs, or ml of a product stocked in bottles). For a service with a recipe, `consumption` is required (send `[]` when nothing was used); `price` charges the service at another price than its usual one, for this sale only: between its price and `maxPrice` if it has a range, any amount above zero if not, and always covered by its financial rule. A changed single price is noted in the activity log.
 
 Every service line is split by **its service's financial rule** (one engine, `services/financialRules.js`, used by the till, quotes, corrections and imports):
 

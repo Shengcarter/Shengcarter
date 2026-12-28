@@ -58,7 +58,7 @@ Main threats considered: a staff member using more rights than their role allows
 ### Input handling
 - Every request body, query and route parameter is validated with **Zod** schemas; unknown fields are dropped; lengths, formats, ranges and enumerations are enforced; invalid input gets a `422` with per-field messages.
 - **SQL injection**: all queries use parameter placeholders. The few dynamic identifiers (sort columns, table names in backups) come from fixed allow-lists, never from user input.
-- **Business integrity**: prices, discounts, tax, totals, stock and balances are computed on the server from the database; the browser's figures are ignored. Multi-step operations are single database transactions with row locks (no double-booking, overselling or double refunds).
+- **Business integrity**: prices, discounts, tax, totals, stock and balances are computed on the server from the database; the browser's figures are ignored. The one exception is a service's price, which staff may change for one booking or sale: it is checked against the service's range and financial rule and noted in the activity log. Multi-step operations are single database transactions with row locks (no double-booking, overselling or double refunds).
 
 ### Browser security
 - **Cross-site scripting**: React escapes all output; the code base does not use `dangerouslySetInnerHTML`. A strict **Content-Security-Policy** (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'self'`) blocks injected scripts even if escaping were bypassed.

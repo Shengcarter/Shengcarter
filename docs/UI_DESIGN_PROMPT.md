@@ -250,7 +250,7 @@ The Walk-ins page shows:
 - Categories: Haircut, Hair Styling, Braiding, Makeup, Nails, Spa, Massage, Facial, Treatment, Other. Categories are editable.
 
 **Price types**
-- Fixed price
+- Fixed price: the usual price, which can be changed for one booking or sale
 - Price range, where the cashier enters the price within the range (for example Kufumua TZS 2,000–20,000)
 - A set list of allowed prices (for example Steaming: 10,000 / 15,000 / 20,000 / 25,000)
 
@@ -275,7 +275,7 @@ Optimised for fast, accurate checkout.
 **Right: current sale**
 - **Customer:** search or quick-add. With no customer it is a walk-in sale: paid in full, no loyalty points.
 - **Service lines:**
-  - price, entered or picked when the service has a range or a list of prices
+  - price, which the cashier can change for this sale (inside the range, or picked from the list, when the service has one)
   - who performed it: one or more staff
   - "Products used": an expandable editor listing the inventory products and quantities, for example *Hair extensions 1B × 2 packs* and *Hair jelly × 1*, pre-filled from the service's usual products
 - **Product lines:** quantity stepper, limited to stock.

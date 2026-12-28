@@ -65,9 +65,10 @@ async function rulesFor(serviceIds, conn) {
   return map;
 }
 
-/** Why a price is outside the service's own price range, or null (also when it has no range). */
+/** Why a price cannot be charged for a service, or null: outside its own price range, or nothing at all. */
 function rangeProblem(service, price) {
-  if (service.max_price === null || (D(price).greaterThanOrEqualTo(service.price) && D(price).lessThanOrEqualTo(service.max_price))) return null;
+  if (service.max_price === null) return D(price).greaterThan(0) ? null : `Enter a price for ${service.name}`;
+  if (D(price).greaterThanOrEqualTo(service.price) && D(price).lessThanOrEqualTo(service.max_price)) return null;
   return `Enter a price for ${service.name} between ${Number(service.price).toLocaleString('en')} and ${Number(service.max_price).toLocaleString('en')}`;
 }
 
@@ -75,6 +76,12 @@ function rangeProblem(service, price) {
 function bandProblem(service, price, rule) {
   if (rule?.method !== 'bands' || findBand(rule.config, price)) return null;
   return `${service.name} has no financial rule for ${Number(price).toLocaleString('en')}. Configured prices: ${rule.config.bands.map(bandName).join(', ')}.`;
+}
+
+/** For the activity log: ". Price changed: Silk Press 35,000 → 40,000", or "" (rows: { name, from, to }). */
+function priceChangeNote(rows) {
+  const changes = rows.filter((r) => !D(r.from).equals(r.to)).map((r) => `${r.name} ${Number(r.from).toLocaleString('en')} → ${Number(r.to).toLocaleString('en')}`);
+  return changes.length ? `. Price changed: ${changes.join(', ')}` : '';
 }
 
 /**
@@ -801,7 +808,7 @@ function effectiveRate(costing) {
 }
 
 module.exports = {
-  rules, rulesFor, rangeProblem, bandProblem, calculate, snapshotOf, canSeeCosts, usageOf, loadProducts, priceUsage, describeUsage, assertInStock, recipesFor, setRecipe,
+  rules, rulesFor, rangeProblem, bandProblem, priceChangeNote, calculate, snapshotOf, canSeeCosts, usageOf, loadProducts, priceUsage, describeUsage, assertInStock, recipesFor, setRecipe,
   appointmentUsage, recordAppointmentProducts, serviceRevenue, costLine, writeStaff, refreshPayouts, recordLine, effectiveRate,
   forSale, correct, review,
 };

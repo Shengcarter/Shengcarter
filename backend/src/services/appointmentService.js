@@ -163,14 +163,10 @@ async function resolveServices(conn, serviceIds, team, { servicePrices, booked =
   return services;
 }
 
-/** For the activity log: ". Price changed: Silk Press 35,000 → 40,000", or "". */
-function priceChanges(services, booked = []) {
-  const changes = services.flatMap((s) => {
-    const from = booked.find((b) => b.serviceId === s.id)?.price ?? s.usualPrice ?? s.price;
-    return D(from).equals(s.price) ? [] : [`${s.name} ${Number(from).toLocaleString('en')} → ${Number(s.price).toLocaleString('en')}`];
-  });
-  return changes.length ? `. Price changed: ${changes.join(', ')}` : '';
-}
+/** For the activity log: prices changed since the last save, or from the usual price. */
+const priceChanges = (services, booked = []) => serviceFinance.priceChangeNote(
+  services.map((s) => ({ name: s.name, from: booked.find((b) => b.serviceId === s.id)?.price ?? s.usualPrice ?? s.price, to: s.price })),
+);
 
 async function assertSlotAvailable(conn, { team, customerId, start, end, excludeId = 0, checkPast = true }) {
   if (checkPast && start < new Date(Date.now() - PAST_TOLERANCE_MINUTES * 60_000)) {

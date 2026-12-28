@@ -92,7 +92,7 @@ function serviceLine(service, employeeIds, usage = null, agreedPrice = null) {
     serviceId: service.id,
     name: service.name,
     price: agreedPrice ?? service.price,
-    agreedPrice,
+    usualPrice: service.price,
     priceRange: service.maxPrice ? { min: service.price, max: service.maxPrice } : null,
     // Services whose rule only covers set prices (e.g. Steaming) are charged one of those.
     priceOptions: service.financialRule?.priceOptions || null,
@@ -104,6 +104,9 @@ function serviceLine(service, employeeIds, usage = null, agreedPrice = null) {
   };
 }
 
+/** What a line charges per unit: a price box left empty means the usual price. */
+const chargedPrice = (item) => (item.price === '' ? item.usualPrice : Number(item.price));
+
 function toPayload(cart) {
   return {
     customerId: cart.customer?.id,
@@ -111,7 +114,7 @@ function toPayload(cart) {
     items: cart.items.map((i) => (i.type === 'service'
       ? {
           type: 'service', serviceId: i.serviceId, employeeIds: i.employeeIds, quantity: i.quantity, consumption: cleanUsage(i.consumption),
-          ...(i.agreedPrice !== null || (i.priceRange && Number(i.price) !== Number(i.priceRange.min)) ? { price: Number(i.price) || i.priceRange?.min } : {}),
+          ...(chargedPrice(i) !== i.usualPrice ? { price: chargedPrice(i) } : {}),
         }
       : { type: 'product', productId: i.productId, employeeId: i.employeeId || undefined, quantity: i.quantity })),
     discount: cart.discount.type === 'none' || !Number(cart.discount.value) ? { type: 'none', value: 0 } : { type: cart.discount.type, value: Number(cart.discount.value) },
@@ -336,7 +339,7 @@ function CartPanel({ cart, dispatch, employees, products, showCosts, quote, onCh
                     <div className="flex items-center justify-between gap-3">
                       <p className="min-w-0 truncate text-sm font-medium">{item.name}</p>
                       <div className="flex shrink-0 items-center gap-2">
-                        <span className="text-sm font-semibold">{formatMoney(line?.lineTotal ?? item.price * item.quantity)}</span>
+                        <span className="text-sm font-semibold">{formatMoney(line?.lineTotal ?? chargedPrice(item) * item.quantity)}</span>
                         <button type="button" onClick={() => dispatch({ type: 'remove', key: item.key })} className="rounded-md p-1 text-muted hover:bg-red-500/10 hover:text-danger" aria-label={`Remove ${item.name}`}>
                           <X className="size-3.5" />
                         </button>
@@ -352,20 +355,21 @@ function CartPanel({ cart, dispatch, employees, products, showCosts, quote, onCh
                         >
                           {item.priceOptions.map((p) => <option key={p} value={String(p)}>{formatMoney(p)}</option>)}
                         </select>
-                      ) : item.priceRange ? (
+                      ) : item.type === 'service' ? (
                         <input
-                          aria-label={`Price for ${item.name} (${formatMoney(item.priceRange.min)} to ${formatMoney(item.priceRange.max)})`}
-                          title={`${formatMoney(item.priceRange.min)} – ${formatMoney(item.priceRange.max)}`}
+                          aria-label={`Price for ${item.name}${item.priceRange ? ` (${formatMoney(item.priceRange.min)} to ${formatMoney(item.priceRange.max)})` : ''}`}
+                          title={item.priceRange ? `${formatMoney(item.priceRange.min)} – ${formatMoney(item.priceRange.max)}` : 'Change the price for this sale'}
                           type="number"
-                          min={item.priceRange.min}
-                          max={item.priceRange.max}
+                          min={item.priceRange?.min ?? 0}
+                          max={item.priceRange?.max}
                           step="any"
+                          placeholder={item.usualPrice}
                           value={item.price}
                           onChange={(e) => dispatch({ type: 'price', key: item.key, price: e.target.value })}
                           className="h-7 w-24 shrink-0 rounded-lg border border-line bg-surface px-2 text-xs tabular-nums"
                         />
                       ) : (
-                        <span className="shrink-0 text-xs text-muted tabular-nums">{formatMoney(item.price)}{item.type === 'product' ? ` × ${item.quantity}` : item.agreedPrice !== null ? ' agreed' : ''}</span>
+                        <span className="shrink-0 text-xs text-muted tabular-nums">{formatMoney(item.price)} × {item.quantity}</span>
                       )}
                       {item.type === 'service' ? (
                         <StaffPicker item={item} employees={employees} onChange={(employeeIds) => dispatch({ type: 'staff', key: item.key, employeeIds })} />
@@ -377,6 +381,9 @@ function CartPanel({ cart, dispatch, employees, products, showCosts, quote, onCh
                         </div>
                       )}
                     </div>
+                    {item.type === 'service' && !item.priceRange && chargedPrice(item) !== item.usualPrice ? (
+                      <p className="mt-1 text-[11px] text-muted">Usual price {formatMoney(item.usualPrice)}</p>
+                    ) : null}
                     {item.type === 'service' && item.employeeIds.length > 1 ? (
                       <p className="mt-1 flex items-center gap-1 text-[11px] text-muted"><Users className="size-3" aria-hidden />Done together · staff share split equally between {item.employeeIds.length}</p>
                     ) : null}

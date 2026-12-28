@@ -127,8 +127,7 @@ const consumption = z
   .max(30, 'At most 30 products per service')
   .refine((rows) => new Set(rows.map((r) => r.productId)).size === rows.length, 'List each product once per service');
 
-// `price` is only for services with a price range (priced by length or complexity)
-// and for a price agreed when the appointment was booked.
+// `price` is sent when a service is charged at another price than its usual one.
 const serviceLine = {
   type: z.literal('service'), serviceId: id, employeeId: optionalId, employeeIds: staffIds.optional(),
   quantity: z.coerce.number().int().min(1).max(20).optional().default(1),
