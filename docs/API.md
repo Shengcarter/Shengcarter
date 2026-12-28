@@ -106,7 +106,7 @@ Phone numbers are normalised to international format (`0712 345 678` → `+25571
 | GET | `/appointments/calendar?from&to&employeeId&status` | same |
 | GET | `/appointments/availability?employeeIds=4,7&date&serviceIds=1,2` (or `employeeId`) — free only when every person is | `appointments.create` |
 | GET | `/appointments/available-employees?startTime&serviceIds` | `appointments.create` |
-| POST | `/appointments` `{ customerId, employeeIds: [lead, …], serviceIds, startTime, notes?, source?, status? }` (`employeeId` also accepted) | `appointments.create` |
+| POST | `/appointments` `{ customerId, employeeIds: [lead, …], serviceIds, servicePrices?, startTime, notes?, source?, status? }` (`employeeId` also accepted) | `appointments.create` |
 | GET / PATCH | `/appointments/:id` | view / `appointments.update` |
 | PATCH | `/appointments/:id/reschedule` `{ startTime, employeeId?, fromEmployeeId? }` — moves one person's part to another | `appointments.update` |
 | POST | `/appointments/:id/status` `{ status, reason? }` | `appointments.update` / `cancel` / `complete` per status |
@@ -114,6 +114,8 @@ Phone numbers are normalised to international format (`0712 345 678` → `+25571
 | GET | `/appointments/:id/qr` | view (PNG data URL) |
 | GET | `/appointments/:id/products` — products used per service: `source` `recorded` (by the stylist), `recipe` (the usual amounts) or `none` | view |
 | PUT | `/appointments/:id/products` `{ services: [{ serviceId, products: [{ productId, quantity }] }] }` — until the appointment is billed; stylists only on their own | `appointments.record_products` |
+
+`servicePrices: [{ serviceId, price }]` changes the price of a service for this booking only (inside the service's price range, if it has one, and covered by its financial rule). `PATCH` without it, and `reschedule`, keep prices agreed earlier; an empty list puts the usual prices back. Services come back with `price` and `priceEdited`. The sale (and `/sales/quote` with `appointmentId`) accepts the agreed price, also for a service with a fixed price.
 
 An appointment can have up to 6 staff (`staff: [{ id, fullName, color }]` in responses; the first is the lead and `employeeId`). The server rejects double bookings (any member, or the same customer), bookings outside any member's working hours or on approved leave, past times, and services nobody in the team performs. Concurrent bookings for the same slot are serialised with row locks. Stylists see every appointment they are part of.
 
@@ -152,7 +154,7 @@ Staff are paid by commission only; employees have no salary field.
 | GET | `/sales` (`from`, `to`, `status`: completed\|refunded\|voided, `source`: pos\|backdated\|import, `paymentStatus`, `method`, `search`) | `sales.view` |
 | GET | `/sales/:id` | `sales.view` or `pos.create` |
 | GET | `/sales/:id/document?format=a4\|thermal&download=1` | `sales.view` or `pos.create` (PDF) |
-| GET | `/sales/appointment/:id` | `pos.create` — cart for an appointment |
+| GET | `/sales/appointment/:id` | `pos.create` — cart for an appointment, with `agreedPrices: [{ serviceId, price }]` |
 | POST | `/sales/:id/payments` `{ method, amount, reference? }` | `pos.create` — settle a balance |
 | POST | `/sales/:id/refund` `{ reason }` — if commission for the sale was already paid out, people with `payroll.manage` also get `commissionNotice`: whose pay to deduct, and how much | `pos.refund` |
 | POST | `/sales/:id/void` `{ reason }` — cancel a sale recorded by mistake (see below) | `sales.void` |

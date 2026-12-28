@@ -127,7 +127,8 @@ const consumption = z
   .max(30, 'At most 30 products per service')
   .refine((rows) => new Set(rows.map((r) => r.productId)).size === rows.length, 'List each product once per service');
 
-// `price` is only for services with a price range (priced by length or complexity).
+// `price` is only for services with a price range (priced by length or complexity)
+// and for a price agreed when the appointment was booked.
 const serviceLine = {
   type: z.literal('service'), serviceId: id, employeeId: optionalId, employeeIds: staffIds.optional(),
   quantity: z.coerce.number().int().min(1).max(20).optional().default(1),
@@ -228,6 +229,7 @@ module.exports = {
   saleBody, saleList, salePayment,
   saleQuote: z.object({
     customerId: optionalId,
+    appointmentId: optionalId,
     items: z.array(quoteItem).min(1).max(100),
     discount: z.object({ type: z.enum(['none', 'amount', 'percentage']), value: money.optional().default(0) }).optional(),
     loyaltyPoints: z.coerce.number().int().min(0).max(10_000_000).optional().default(0),

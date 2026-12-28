@@ -15,7 +15,6 @@ const { DateTime } = require('luxon');
 const { localDateRange, localDateString, todayLocal, nowLocal, timezone } = require('../utils/time');
 const { hasPermission } = require('../middleware/auth');
 const { calculateTotals, applyPayments, splitEvenly } = require('./pricing');
-const { findBand, bandName } = require('./financialRules');
 const settings = require('./settingsService');
 const inventoryService = require('./inventoryService');
 const serviceFinance = require('./serviceFinanceService');
@@ -84,13 +83,25 @@ function staffOf(item) {
   return [...new Set(item.employeeIds?.length ? item.employeeIds : item.employeeId ? [item.employeeId] : [])];
 }
 
+/** Prices changed for one booking (appointment_services.price_edited). */
+function agreedPrices(appointmentId, branchId, conn = null) {
+  return db.query(
+    `SELECT x.service_id AS serviceId, x.price FROM appointment_services x JOIN appointments a ON a.id = x.appointment_id
+     WHERE a.id = ? AND a.branch_id = ? AND x.price_edited = 1`,
+    [appointmentId, branchId],
+    conn,
+  );
+}
+
 /**
  * Load and validate every line item against the database (prices come from
  * here, never the browser). Products, sold or used on services, are
  * row-locked when `lock` is true. `requireUsage`: services with a recipe must
- * say which products were actually used (an empty list means none).
+ * say which products were actually used (an empty list means none). A price
+ * agreed when `appointmentId` was booked may be charged, also for a service
+ * with a fixed price.
  */
-async function resolveLines(conn, items, branchId, { lock = true, requireEmployee = true, requireUsage = false, decimals = 0 } = {}) {
+async function resolveLines(conn, items, branchId, { lock = true, requireEmployee = true, requireUsage = false, decimals = 0, appointmentId = null } = {}) {
   const serviceIds = items.filter((i) => i.type === 'service').map((i) => i.serviceId);
   const productIds = items.filter((i) => i.type === 'product').map((i) => i.productId);
   const usedIds = items.filter((i) => i.type === 'service').flatMap((i) => (i.consumption || []).map((c) => c.productId));
@@ -98,6 +109,7 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
 
   const services = serviceIds.length ? await db.query('SELECT id, name, price, max_price, is_active FROM services WHERE id IN (?)', [serviceIds], conn) : [];
   const serviceRules = await serviceFinance.rulesFor(serviceIds, conn);
+  const agreed = appointmentId ? await agreedPrices(appointmentId, branchId, conn) : [];
   // Products are locked (in id order) so the stock check and deduction see the same quantity.
   const productRows = productIds.length || usedIds.length
     ? await db.query(
@@ -129,16 +141,14 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
         return null;
       }
       if (!team.length && requireEmployee) errors.push({ field: `items.${index}.employeeIds`, message: `Choose who performed ${service.name}` });
-      // Fixed price, or the actual price chosen within the service's range.
+      // Fixed price, the price agreed when booking, or the actual price chosen within the service's range.
       let unitPrice = Number(service.price);
       if (item.price !== undefined && !D(item.price).equals(service.price)) {
-        if (service.max_price === null) {
-          errors.push({ field: `items.${index}.price`, message: `${service.name} has a fixed price` });
-        } else if (D(item.price).lessThan(service.price) || D(item.price).greaterThan(service.max_price)) {
-          errors.push({ field: `items.${index}.price`, message: `Enter a price for ${service.name} between ${Number(service.price).toLocaleString('en')} and ${Number(service.max_price).toLocaleString('en')}` });
-        } else {
-          unitPrice = Number(item.price);
-        }
+        const problem = agreed.some((a) => a.serviceId === service.id && D(a.price).equals(item.price))
+          ? null
+          : service.max_price === null ? `${service.name} has a fixed price` : serviceFinance.rangeProblem(service, item.price);
+        if (problem) errors.push({ field: `items.${index}.price`, message: problem });
+        else unitPrice = Number(item.price);
       }
       // The service's financial rule must cover the price charged.
       const rule = serviceRules.get(service.id);
@@ -148,9 +158,8 @@ async function resolveLines(conn, items, branchId, { lock = true, requireEmploye
         if ((item.quantity || 1) !== 1) {
           errors.push({ field: `items.${index}.quantity`, message: `${service.name} is priced per service: add it once for each customer` });
         }
-        if (!findBand(rule.config, unitPrice)) {
-          errors.push({ field: `items.${index}.price`, message: `${service.name} has no financial rule for ${unitPrice.toLocaleString('en')}. Configured prices: ${rule.config.bands.map(bandName).join(', ')}.` });
-        }
+        const problem = serviceFinance.bandProblem(service, unitPrice, rule);
+        if (problem) errors.push({ field: `items.${index}.price`, message: problem });
       }
       // Products actually used, at their selling price (see serviceFinance.usageOf).
       let usage = { lines: [], total: D(0), purchaseCost: D(0) };
@@ -279,7 +288,7 @@ async function createSale(data, ctx, options = {}) {
     }
 
     // Pricing (server-authoritative)
-    const lines = await resolveLines(conn, data.items, ctx.branchId, { requireUsage: true, decimals });
+    const lines = await resolveLines(conn, data.items, ctx.branchId, { requireUsage: true, decimals, appointmentId: data.appointmentId });
     const discount = data.discount || { type: 'none', value: 0 };
     const pointsToRedeem = customer ? Number(data.loyaltyPoints || 0) : 0;
     let totals;
@@ -470,7 +479,7 @@ async function quote(data, ctx) {
     customer = await db.queryOne('SELECT id, loyalty_points, lifetime_points FROM customers WHERE id = ? AND deleted_at IS NULL', [data.customerId]);
     if (!customer) throw ApiError.validation([{ field: 'customerId', message: 'Customer not found' }]);
   }
-  const lines = await resolveLines(null, data.items, ctx.branchId, { lock: false, requireEmployee: false, decimals });
+  const lines = await resolveLines(null, data.items, ctx.branchId, { lock: false, requireEmployee: false, decimals, appointmentId: data.appointmentId });
   const discount = data.discount || { type: 'none', value: 0 };
   const points = customer ? Number(data.loyaltyPoints || 0) : 0;
   let totals;
@@ -1032,6 +1041,7 @@ async function appointmentCheckout(appointmentId, ctx) {
     employeeId: appointment.employee_id,
     employeeIds: staff.length ? staff.map((r) => r.employee_id) : [appointment.employee_id],
     serviceIds: services.map((s) => s.serviceId),
+    agreedPrices: await agreedPrices(appointment.id, ctx.branchId),
     usage,
     billedSale: billed ? { id: billed.id, invoiceNumber: billed.invoice_number } : null,
   };

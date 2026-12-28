@@ -81,16 +81,18 @@ function cartReducer(state, action) {
 /**
  * A service line starts with the products the service normally uses (its
  * recipe), or what the stylist recorded on the appointment; the cashier
- * confirms or changes them, and the money split uses what is sent.
+ * confirms or changes them, and the money split uses what is sent. A price
+ * agreed when booking (`agreedPrice`) replaces the service's usual price.
  */
-function serviceLine(service, employeeIds, usage = null) {
+function serviceLine(service, employeeIds, usage = null, agreedPrice = null) {
   const products = usage ? usage.products : service.recipe || [];
   return {
     key: nextKey(),
     type: 'service',
     serviceId: service.id,
     name: service.name,
-    price: service.price,
+    price: agreedPrice ?? service.price,
+    agreedPrice,
     priceRange: service.maxPrice ? { min: service.price, max: service.maxPrice } : null,
     // Services whose rule only covers set prices (e.g. Steaming) are charged one of those.
     priceOptions: service.financialRule?.priceOptions || null,
@@ -109,7 +111,7 @@ function toPayload(cart) {
     items: cart.items.map((i) => (i.type === 'service'
       ? {
           type: 'service', serviceId: i.serviceId, employeeIds: i.employeeIds, quantity: i.quantity, consumption: cleanUsage(i.consumption),
-          ...(i.priceRange && Number(i.price) !== Number(i.priceRange.min) ? { price: Number(i.price) || i.priceRange.min } : {}),
+          ...(i.agreedPrice !== null || (i.priceRange && Number(i.price) !== Number(i.priceRange.min)) ? { price: Number(i.price) || i.priceRange?.min } : {}),
         }
       : { type: 'product', productId: i.productId, employeeId: i.employeeId || undefined, quantity: i.quantity })),
     discount: cart.discount.type === 'none' || !Number(cart.discount.value) ? { type: 'none', value: 0 } : { type: cart.discount.type, value: Number(cart.discount.value) },
@@ -121,8 +123,8 @@ function toPayload(cart) {
   };
 }
 
-/** The quote only needs what is sold, not when or why it is recorded late. */
-const quotePayload = ({ soldDate, soldTime, backdateReason, notes, appointmentId, ...rest }) => rest;
+/** The quote only needs what is sold (and the booking its prices were agreed on), not when or why it is recorded late. */
+const quotePayload = ({ soldDate, soldTime, backdateReason, notes, ...rest }) => rest;
 
 /**
  * "Record previous sale": the business date (and time) a sale happened on,
@@ -363,7 +365,7 @@ function CartPanel({ cart, dispatch, employees, products, showCosts, quote, onCh
                           className="h-7 w-24 shrink-0 rounded-lg border border-line bg-surface px-2 text-xs tabular-nums"
                         />
                       ) : (
-                        <span className="shrink-0 text-xs text-muted tabular-nums">{formatMoney(item.price)}{item.type === 'product' ? ` × ${item.quantity}` : ''}</span>
+                        <span className="shrink-0 text-xs text-muted tabular-nums">{formatMoney(item.price)}{item.type === 'product' ? ` × ${item.quantity}` : item.agreedPrice !== null ? ' agreed' : ''}</span>
                       )}
                       {item.type === 'service' ? (
                         <StaffPicker item={item} employees={employees} onChange={(employeeIds) => dispatch({ type: 'staff', key: item.key, employeeIds })} />
@@ -529,7 +531,7 @@ export default function PosPage() {
                   .filter(Boolean)
                   // Everyone on the appointment performed its services, with the products the
                   // stylist recorded (or the usual ones); the cashier can change a line.
-                  .map((s) => serviceLine(s, checkout.employeeIds || [checkout.employeeId], checkout.usage?.find((u) => u.serviceId === s.id))),
+                  .map((s) => serviceLine(s, checkout.employeeIds || [checkout.employeeId], checkout.usage?.find((u) => u.serviceId === s.id), checkout.agreedPrices.find((p) => p.serviceId === s.id)?.price)),
               },
             });
           }
